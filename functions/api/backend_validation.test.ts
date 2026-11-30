@@ -30,6 +30,11 @@ import type {
 } from '../lib/cloudAuth'
 import { sha256Hex } from '../lib/cloudAuth'
 import type { CoachAction, CoachActionScope } from '../../src/lib/chatTypes'
+import {
+  DUMBBELL_COUNT_PAYLOAD_CASES,
+  withCaseFields,
+  type DumbbellCountPayloadCase,
+} from '../../src/test/dumbbellCountPayloadCases'
 
 class AtomicCounterDb implements D1Database {
   count = 0
@@ -2089,6 +2094,65 @@ describe('snapshot measurement metadata validation', () => {
       expect(database.snapshotWrites).toBe(0)
     })
   }
+
+  // The same cases backup import is tested with in src/db/dumbbellCount.test.ts,
+  // so the app and the mirror cannot disagree about a dumbbell count.
+  describe('dumbbell count', () => {
+    function dumbbellPayload(testCase: DumbbellCountPayloadCase) {
+      const measurement = { loadConvention: 'per_dumbbell' }
+      const snapshotRow = { exerciseId: 'e1', loadConvention: 'per_dumbbell' }
+      const loggedSet = {
+        id: 's1',
+        exerciseId: 'e1',
+        workoutSessionId: 'w1',
+        weightLbs: 30,
+        reps: 10,
+        loadConvention: 'per_dumbbell',
+      }
+      return payload({
+        exercises: [
+          {
+            id: 'e1',
+            name: 'Curl',
+            measurement:
+              testCase.target === 'exercise'
+                ? withCaseFields(measurement, testCase.fields)
+                : measurement,
+          },
+        ],
+        workoutSessions: [
+          {
+            id: 'w1',
+            exerciseSnapshot: [
+              testCase.target === 'snapshot'
+                ? withCaseFields(snapshotRow, testCase.fields)
+                : snapshotRow,
+            ],
+          },
+        ],
+        loggedSets: [
+          testCase.target === 'set'
+            ? withCaseFields(loggedSet, testCase.fields)
+            : loggedSet,
+        ],
+      })
+    }
+
+    for (const testCase of DUMBBELL_COUNT_PAYLOAD_CASES) {
+      it(`${testCase.accepted ? 'accepts' : 'rejects'} ${testCase.name}`, async () => {
+        const body = dumbbellPayload(testCase)
+        const { response, database } = await put(body)
+        if (testCase.accepted) {
+          expect(response.status).toBe(200)
+          expect(JSON.parse(database.snapshot?.payload_json ?? 'null')).toEqual(body)
+        } else {
+          expect(response.status).toBe(400)
+          expect(await response.json()).toMatchObject({ error: 'invalid_snapshot' })
+          expect(database.snapshotWrites).toBe(0)
+        }
+      })
+    }
+  })
 })
 
 describe('deploy version endpoint', () => {

@@ -7,8 +7,8 @@ import {
 } from './localSyncRevision'
 import {
   hasStockLoadLabelChanges,
-  stockLoadConventionToAssign,
   stockLoadLabelChanges,
+  stockMeasurementToAssign,
 } from './stockLoadConventions'
 import type {
   Exercise,
@@ -121,13 +121,16 @@ export class WorkoutDB extends Dexie {
       }
     })
 
-    // Give the untouched stock exercises their unit and relabel the history
-    // logged against them with no unit recorded. The rule — which rows qualify,
-    // and that a set is relabelled only while it reads as `unknown` — lives in
-    // `stockLoadLabelChanges`, shared with backup and cloud restore. This body
-    // only reads the rows it needs and writes back the rows the rule returns.
+    // Give the untouched stock exercises their unit (and a dumbbell exercise
+    // its dumbbell count) and relabel the history logged against them with no
+    // unit recorded; give a stock dumbbell exercise already recorded per
+    // dumbbell its count, and its uncounted per-dumbbell history the same
+    // count. The rule — which rows qualify, and which history changes — lives
+    // in `stockLoadLabelChanges`, shared with backup and cloud restore. This
+    // body only reads the rows it needs and writes back the rows the rule
+    // returns.
     //
-    // Sets are read through the `exerciseId` index for the labelled exercises
+    // Sets are read through the `exerciseId` index for the assigned exercises
     // only. Sessions are read once in full: snapshot rows are an unindexed
     // array, and a planned-but-unlogged row still has to be relabelled.
     //
@@ -142,7 +145,7 @@ export class WorkoutDB extends Dexie {
       const exercises = tx.table<Exercise, string>('exercises')
       const exerciseRows = await exercises.toArray()
       const labelledIds = exerciseRows
-        .filter((row) => stockLoadConventionToAssign(row) !== null)
+        .filter((row) => stockMeasurementToAssign(row) !== null)
         .map((row) => row.id)
       if (labelledIds.length === 0) return
       const loggedSets = tx.table<LoggedSet, string>('loggedSets')

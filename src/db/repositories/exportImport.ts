@@ -6,7 +6,12 @@ import {
 } from '../schema'
 import { parseCoachActionResultJson } from '../../lib/coachActionResult'
 import { normalizedExerciseName } from '../../lib/exerciseName'
-import { isLoadConvention, isSetKind, isValidRepBounds } from '../../lib/measurement'
+import {
+  dumbbellCountFieldIsValid,
+  isLoadConvention,
+  isSetKind,
+  isValidRepBounds,
+} from '../../lib/measurement'
 import { postWorkoutFeedbackValidationIssue } from '../../lib/postWorkoutFeedback'
 import { preWorkoutCheckInValidationIssue } from '../../lib/preWorkoutCheckIn'
 import { unfinishedWorkValidationIssue } from '../../lib/unfinishedWork'
@@ -14,6 +19,7 @@ import { weightValidationIssue } from './sessions'
 import { AI_MEMORY_SETTINGS_ID } from './aiMemory'
 import {
   hasStockLoadLabelChanges,
+  stockDumbbellCount,
   stockLoadConvention,
   withStockLoadLabels,
 } from '../stockLoadConventions'
@@ -281,8 +287,11 @@ function isExercise(value: unknown): value is Exercise {
     value.measurement !== undefined &&
     !(
       isObject(value.measurement) &&
-      Object.keys(value.measurement).length === 1 &&
-      isLoadConvention(value.measurement.loadConvention)
+      Object.keys(value.measurement).every(
+        (key) => key === 'loadConvention' || key === 'dumbbellCount',
+      ) &&
+      isLoadConvention(value.measurement.loadConvention) &&
+      dumbbellCountFieldIsValid(value.measurement)
     )
   ) {
     return false
@@ -385,6 +394,9 @@ function sessionSnapshotValidationIssue(value: unknown): string | null {
       !isLoadConvention(item.loadConvention)
     ) {
       return `${label} has an invalid loadConvention`
+    }
+    if (!dumbbellCountFieldIsValid(item)) {
+      return `${label} has an invalid dumbbellCount`
     }
     exerciseIds.push(item.exerciseId)
     orders.push(item.order)
@@ -503,6 +515,7 @@ function isLoggedSet(value: unknown): value is LoggedSet {
   ) {
     return false
   }
+  if (!dumbbellCountFieldIsValid(value)) return false
   // Judged against the row's own convention. A bodyweight set with no added
   // weight and an unassisted rep on an assistance machine are legitimately 0;
   // every other convention — including the `unknown` that every legacy row
@@ -909,15 +922,17 @@ export async function readLocalRestoreInfo() {
         db.programs.count(),
         db.aiNotes.count(),
         db.recommendations.count(),
-        // A stock exercise carrying the unit it ships with is not something
-        // the user set up; any other recorded unit is.
+        // A stock exercise carrying the unit and dumbbell count it ships with
+        // is not something the user set up; any other recorded unit or count
+        // is.
         db.exercises
           .filter(
             (row) =>
               row.isCustom ||
               row.hiddenFromLibrary ||
               (!!row.measurement &&
-                row.measurement.loadConvention !== stockLoadConvention(row.name)),
+                (row.measurement.loadConvention !== stockLoadConvention(row.name) ||
+                  row.measurement.dumbbellCount !== stockDumbbellCount(row.name))),
           )
           .first(),
         db.aiMemorySettings.get(AI_MEMORY_SETTINGS_ID),

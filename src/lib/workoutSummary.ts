@@ -14,6 +14,7 @@ import { buildWeeklySetCountsSplit, summarizeTonnage, type TonnageSummary } from
 import {
   loadConventionsComparableForProgression,
   loadSemantics,
+  resolveSetDumbbellCount,
   resolveSetLoadConvention,
   setKindOf,
 } from './measurement'
@@ -222,10 +223,22 @@ function weekKey(epochMs: number): string {
   return `${getISOWeekYear(epochMs)}-W${String(getISOWeek(epochMs)).padStart(2, '0')}`
 }
 
+// How an exercise's sets entered a workout's volume. A per-dumbbell set is
+// keyed by whether its dumbbell count was recorded, because only a counted one
+// is in the total: two workouts compare only when each lift contributed (or
+// was left out) the same way in both.
+type VolumeUnit = LoadConvention | 'per_dumbbell_uncounted' | 'mixed'
+
 function volumeConventions(session: WorkoutSession, sets: LoggedSet[]) {
-  const conventions = new Map<string, LoadConvention | 'mixed'>()
+  const conventions = new Map<string, VolumeUnit>()
   for (const set of sets) {
-    const unit = resolveSetLoadConvention(set, snapshotRow(session, set.exerciseId))
+    const row = snapshotRow(session, set.exerciseId)
+    const convention = resolveSetLoadConvention(set, row)
+    const unit: VolumeUnit =
+      convention === 'per_dumbbell' &&
+      resolveSetDumbbellCount(set, row) === undefined
+        ? 'per_dumbbell_uncounted'
+        : convention
     const previous = conventions.get(set.exerciseId)
     const consistent = previous === undefined || previous === unit
     conventions.set(set.exerciseId, consistent ? unit : 'mixed')
@@ -252,7 +265,10 @@ function comparableVolumeDelta(
     const last = previousUnits.get(id) ?? 'total'
     if (
       today === 'mixed' || last === 'mixed' ||
-      !loadConventionsComparableForProgression(today, last)
+      (today === 'per_dumbbell_uncounted') !== (last === 'per_dumbbell_uncounted') ||
+      (today !== 'per_dumbbell_uncounted' &&
+        last !== 'per_dumbbell_uncounted' &&
+        !loadConventionsComparableForProgression(today, last))
     ) {
       return null
     }

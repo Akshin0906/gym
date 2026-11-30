@@ -9,7 +9,7 @@ import {
   resolveRepTarget,
 } from './measurement'
 import { weightValidationIssue } from '../db/repositories/sessions'
-import type { LoadConvention } from '../db/types'
+import type { DumbbellCount, LoadConvention } from '../db/types'
 
 // TypeScript half of the shared calculation contract. The Python supervisor
 // asserts the same expectations in automation/tests/test_shared_fixtures.py, so
@@ -76,6 +76,7 @@ interface Fixtures {
     weightLbs: number
     reps: number
     convention: LoadConvention
+    dumbbellCount?: number
     expected: number | null
   }>
 }
@@ -229,6 +230,9 @@ describe('shared calculation fixtures', () => {
         testCase.weightLbs,
         testCase.reps,
         testCase.convention,
+        // The fixture also carries an out-of-range count, which the app must
+        // ignore exactly as the supervisor does.
+        testCase.dumbbellCount as DumbbellCount | undefined,
       )
       expect(
         closeEnough(actual, testCase.expected),

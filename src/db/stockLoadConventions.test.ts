@@ -8,6 +8,8 @@ import {
   hasStockLoadLabelChanges,
   stockLoadConventionToAssign,
   stockLoadLabelChanges,
+  stockMeasurementToAssign,
+  withStockLoadLabels,
 } from './stockLoadConventions'
 import {
   buildExportPayload,
@@ -26,6 +28,7 @@ import {
 import { loadWorkoutSummary } from './repositories/workoutSummary'
 import { getLocalSyncState } from './repositories/syncState'
 import { normalizedExerciseName } from '../lib/exerciseName'
+import { summarizeTonnage } from '../lib/analytics'
 import type {
   Exercise,
   LocalSyncState,
@@ -51,6 +54,13 @@ const PER_DUMBBELL = [
   'Overhead Tricep Extension (Dumbbell)',
   'Dumbbell Shrug',
 ]
+// The user's decision: every stock dumbbell exercise counts two dumbbells
+// (Single-Arm Dumbbell Row and Concentration Curl log reps per arm, so they are
+// two as well), except the one held in both hands.
+const SINGLE_DUMBBELL = new Set(['Overhead Tricep Extension (Dumbbell)'])
+function expectedDumbbellCount(name: string): 1 | 2 {
+  return SINGLE_DUMBBELL.has(name) ? 1 : 2
+}
 const BARBELL_TOTAL = [
   'Barbell Bench Press',
   'Incline Barbell Bench Press',
@@ -194,21 +204,39 @@ describe('stock load convention table', () => {
     )
   })
 
-  it('reads a dumbbell number as one dumbbell', () => {
+  it('reads a dumbbell number as one dumbbell, with its dumbbell count', () => {
     for (const name of PER_DUMBBELL) {
-      expect(STOCK_LOAD_CONVENTIONS[name], name).toBe('per_dumbbell')
+      expect(STOCK_LOAD_CONVENTIONS[name], name).toEqual({
+        loadConvention: 'per_dumbbell',
+        dumbbellCount: expectedDumbbellCount(name),
+      })
+    }
+  })
+
+  it('gives every per-dumbbell entry a count of 1 or 2, and no other entry a count', () => {
+    // Read from the table itself, so a dumbbell entry added without a count
+    // fails here even if it is missing from the lists above.
+    for (const [name, entry] of Object.entries(STOCK_LOAD_CONVENTIONS)) {
+      if (entry === null) continue
+      const raw = entry as { loadConvention: string; dumbbellCount?: unknown }
+      if (raw.loadConvention === 'per_dumbbell') {
+        expect([1, 2], name).toContain(raw.dumbbellCount)
+        expect(Object.keys(raw).sort(), name).toEqual(['dumbbellCount', 'loadConvention'])
+      } else {
+        expect(raw, name).toEqual({ loadConvention: 'total' })
+      }
     }
   })
 
   it('reads a barbell number as the total', () => {
     for (const name of BARBELL_TOTAL) {
-      expect(STOCK_LOAD_CONVENTIONS[name], name).toBe('total')
+      expect(STOCK_LOAD_CONVENTIONS[name], name).toEqual({ loadConvention: 'total' })
     }
   })
 
   it('reads a machine or cable number as the stack total', () => {
     for (const name of MACHINE_OR_CABLE_TOTAL) {
-      expect(STOCK_LOAD_CONVENTIONS[name], name).toBe('total')
+      expect(STOCK_LOAD_CONVENTIONS[name], name).toEqual({ loadConvention: 'total' })
     }
   })
 
@@ -228,7 +256,11 @@ describe('fresh install seed', () => {
     })
     expect(byName.get('Dumbbell Curl')?.measurement).toEqual({
       loadConvention: 'per_dumbbell',
+      dumbbellCount: 2,
     })
+    expect(
+      byName.get('Overhead Tricep Extension (Dumbbell)')?.measurement,
+    ).toEqual({ loadConvention: 'per_dumbbell', dumbbellCount: 1 })
     expect(byName.get('Preacher Curl')).not.toHaveProperty('measurement')
   })
 
@@ -239,7 +271,7 @@ describe('fresh install seed', () => {
     for (const row of rows) {
       const expected = STOCK_LOAD_CONVENTIONS[row.name]
       if (expected === null) expect(row.measurement, row.name).toBeUndefined()
-      else expect(row.measurement, row.name).toEqual({ loadConvention: expected })
+      else expect(row.measurement, row.name).toEqual(expected)
     }
   })
 })
@@ -306,6 +338,86 @@ describe('stockLoadConventionToAssign', () => {
       },
     ]) {
       expect(stockLoadConventionToAssign(row)).toBeNull()
+    }
+  })
+})
+
+describe('stockMeasurementToAssign', () => {
+  it('assigns unit and count together to an untouched stock dumbbell row', () => {
+    expect(stockMeasurementToAssign(stock('a', 'Hammer Curl'))).toEqual({
+      measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 2 },
+      relabelUnknown: true,
+    })
+    expect(
+      stockMeasurementToAssign(
+        stock('a', 'Overhead Tricep Extension (Dumbbell)', {
+          measurement: { loadConvention: 'unknown' },
+        }),
+      ),
+    ).toEqual({
+      measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 1 },
+      relabelUnknown: true,
+    })
+    expect(stockMeasurementToAssign(stock('a', 'Barbell Row'))).toEqual({
+      measurement: { loadConvention: 'total' },
+      relabelUnknown: true,
+    })
+  })
+
+  it('fills in only the count for a stock dumbbell row already per dumbbell', () => {
+    expect(
+      stockMeasurementToAssign(
+        stock('a', 'Dumbbell Curl', { measurement: { loadConvention: 'per_dumbbell' } }),
+      ),
+    ).toEqual({
+      measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 2 },
+      relabelUnknown: false,
+    })
+    // Not untouched, so the older single-convention helper still says no.
+    expect(
+      stockLoadConventionToAssign(
+        stock('a', 'Dumbbell Curl', { measurement: { loadConvention: 'per_dumbbell' } }),
+      ),
+    ).toBeNull()
+  })
+
+  it('leaves custom, renamed, counted and differently configured rows alone', () => {
+    for (const row of [
+      stock('a', 'Dumbbell Curl', {
+        isCustom: true,
+        measurement: { loadConvention: 'per_dumbbell' },
+      }),
+      stock('a', 'My Curl', { measurement: { loadConvention: 'per_dumbbell' } }),
+      stock('a', 'Dumbbell Curl (2)', { measurement: { loadConvention: 'per_dumbbell' } }),
+      stock('a', 'Dumbbell Curl', {
+        measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 1 },
+      }),
+      stock('a', 'Dumbbell Curl', {
+        measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 2 },
+      }),
+      stock('a', 'Dumbbell Curl', { measurement: { loadConvention: 'total' } }),
+      stock('a', 'Dumbbell Curl', { measurement: { loadConvention: 'machine_setting' } }),
+      // A barbell exercise the user set to per dumbbell has no stock count.
+      stock('a', 'Barbell Row', { measurement: { loadConvention: 'per_dumbbell' } }),
+      stock('a', 'Preacher Curl', { measurement: { loadConvention: 'per_dumbbell' } }),
+    ]) {
+      expect(stockMeasurementToAssign(row), JSON.stringify(row)).toBeNull()
+    }
+  })
+
+  it('skips malformed measurement blocks instead of throwing', () => {
+    for (const measurement of [
+      { loadConvention: 'per_dumbbell', dumbbellCount: 3 },
+      { loadConvention: 'per_dumbbell', dumbbellCount: null },
+      { loadConvention: 'per_dumbbell', extra: 1 },
+      { loadConvention: 'unknown', dumbbellCount: 2 },
+      { dumbbellCount: 2 },
+      {},
+    ]) {
+      expect(
+        stockMeasurementToAssign({ ...stock('a', 'Dumbbell Curl'), measurement }),
+        JSON.stringify(measurement),
+      ).toBeNull()
     }
   })
 })
@@ -531,6 +643,211 @@ describe('stockLoadLabelChanges', () => {
   })
 })
 
+describe('stockLoadLabelChanges with dumbbell counts', () => {
+  it('labels an untouched dumbbell exercise and its unknown history with unit and count', () => {
+    const curl = stock('curl', 'Dumbbell Curl')
+    const tri = stock('tri', 'Overhead Tricep Extension (Dumbbell)')
+    const session = legacySession('s', [{ exerciseId: 'curl' }, { exerciseId: 'tri' }])
+    const sets = [
+      legacySet('a', 's', 'curl', { weightLbs: 30 }),
+      legacySet('b', 's', 'tri', { weightLbs: 50 }),
+    ]
+    const changes = stockLoadLabelChanges({
+      exercises: [curl, tri],
+      sessions: [session],
+      sets,
+    })
+    expect(changes.exercises).toEqual([
+      { ...curl, measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 2 } },
+      { ...tri, measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 1 } },
+    ])
+    expect(changes.sessions[0].exerciseSnapshot).toEqual([
+      {
+        ...session.exerciseSnapshot[0],
+        loadConvention: 'per_dumbbell',
+        dumbbellCount: 2,
+      },
+      {
+        ...session.exerciseSnapshot[1],
+        loadConvention: 'per_dumbbell',
+        dumbbellCount: 1,
+      },
+    ])
+    expect(changes.sets).toEqual([
+      { ...sets[0], loadConvention: 'per_dumbbell', dumbbellCount: 2 },
+      { ...sets[1], loadConvention: 'per_dumbbell', dumbbellCount: 1 },
+    ])
+  })
+
+  it('fills the count into an already per-dumbbell stock exercise and its uncounted per-dumbbell history', () => {
+    const curl = stock('curl', 'Hammer Curl', {
+      measurement: { loadConvention: 'per_dumbbell' },
+    })
+    const perDumbbell = legacySession('pd', [
+      { exerciseId: 'curl', loadConvention: 'per_dumbbell' },
+    ])
+    const counted = legacySession('counted', [
+      { exerciseId: 'curl', loadConvention: 'per_dumbbell', dumbbellCount: 1 },
+    ])
+    const unlabelled = legacySession('none', [{ exerciseId: 'curl' }])
+    const other = legacySession('other', [
+      { exerciseId: 'curl', loadConvention: 'total' },
+    ])
+    const sets = [
+      // Own per_dumbbell, plan row per_dumbbell with no count: gains the count.
+      legacySet('own', 'pd', 'curl', { loadConvention: 'per_dumbbell' }),
+      // Reads per_dumbbell only through its plan row: gains it through the row.
+      legacySet('inherits', 'pd', 'curl', { setNumber: 2 }),
+      // Own per_dumbbell, plan row already counted: already resolves a count.
+      legacySet('resolved', 'counted', 'curl', { loadConvention: 'per_dumbbell' }),
+      // Already counted itself.
+      legacySet('own-count', 'none', 'curl', {
+        loadConvention: 'per_dumbbell',
+        dumbbellCount: 1,
+      }),
+      // Own per_dumbbell under an unlabelled plan row: gains the count.
+      legacySet('own-under-none', 'none', 'curl', {
+        setNumber: 2,
+        loadConvention: 'per_dumbbell',
+      }),
+      // Unknown history of an exercise the user already labelled is not relabelled.
+      legacySet('unknown', 'none', 'curl', { setNumber: 3 }),
+      legacySet('explicit-unknown', 'none', 'curl', {
+        setNumber: 4,
+        loadConvention: 'unknown',
+      }),
+      // Recorded another way: untouched.
+      legacySet('total', 'other', 'curl', { loadConvention: 'total' }),
+      legacySet('machine', 'other', 'curl', {
+        setNumber: 2,
+        loadConvention: 'machine_setting',
+      }),
+    ]
+    const changes = stockLoadLabelChanges({
+      exercises: [curl],
+      sessions: [perDumbbell, counted, unlabelled, other],
+      sets,
+    })
+    expect(changes.exercises).toEqual([
+      { ...curl, measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 2 } },
+    ])
+    expect(changes.sessions).toEqual([
+      {
+        ...perDumbbell,
+        exerciseSnapshot: [
+          { ...perDumbbell.exerciseSnapshot[0], dumbbellCount: 2 },
+        ],
+      },
+    ])
+    const byId = new Map(sets.map((set) => [set.id, set]))
+    expect(changes.sets).toEqual([
+      { ...byId.get('own'), dumbbellCount: 2 },
+      { ...byId.get('own-under-none'), dumbbellCount: 2 },
+    ])
+  })
+
+  it('leaves a custom, renamed or differently configured dumbbell exercise alone', () => {
+    const exercises = [
+      stock('custom', 'Dumbbell Curl', {
+        isCustom: true,
+        measurement: { loadConvention: 'per_dumbbell' },
+      }),
+      stock('renamed', 'My Curl', { measurement: { loadConvention: 'per_dumbbell' } }),
+      stock('configured', 'Hammer Curl', {
+        measurement: { loadConvention: 'machine_setting' },
+      }),
+      stock('counted', 'Arnold Press', {
+        measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 1 },
+      }),
+    ]
+    const session = legacySession(
+      's',
+      exercises.map((row) => ({ exerciseId: row.id, loadConvention: 'per_dumbbell' })),
+    )
+    const changes = stockLoadLabelChanges({
+      exercises,
+      sessions: [session],
+      sets: exercises.map((row) =>
+        legacySet(`set-${row.id}`, 's', row.id, { loadConvention: 'per_dumbbell' }),
+      ),
+    })
+    expect(hasStockLoadLabelChanges(changes)).toBe(false)
+  })
+
+  it('never changes a row that already holds a count, even a malformed one', () => {
+    const curl = stock('curl', 'Dumbbell Curl')
+    const session = legacySession('s', [
+      { exerciseId: 'curl', dumbbellCount: 3 as unknown as 1 },
+    ])
+    const set = {
+      ...legacySet('a', 's', 'curl'),
+      dumbbellCount: 'two',
+    } as unknown as LoggedSet
+    const changes = stockLoadLabelChanges({
+      exercises: [curl],
+      sessions: [session],
+      sets: [set],
+    })
+    expect(changes.exercises).toHaveLength(1)
+    expect(changes.sessions).toEqual([])
+    expect(changes.sets).toEqual([])
+  })
+
+  it('is idempotent across both cases', () => {
+    const exercises = [
+      stock('curl', 'Dumbbell Curl'),
+      stock('hammer', 'Hammer Curl', { measurement: { loadConvention: 'per_dumbbell' } }),
+    ]
+    const sessions = [
+      legacySession('s', [
+        { exerciseId: 'curl' },
+        { exerciseId: 'hammer', loadConvention: 'per_dumbbell' },
+      ]),
+    ]
+    const sets = [
+      legacySet('a', 's', 'curl'),
+      legacySet('b', 's', 'hammer', { loadConvention: 'per_dumbbell' }),
+      legacySet('c', 's', 'hammer', { setNumber: 2 }),
+    ]
+    const once = withStockLoadLabels({ exercises, sessions, sets })
+    expect(once.changes.exercises).toHaveLength(2)
+    expect(once.changes.sessions).toHaveLength(1)
+    expect(once.changes.sets.map((row) => row.id)).toEqual(['a', 'b'])
+    const twice = stockLoadLabelChanges({
+      exercises: once.exercises,
+      sessions: once.sessions,
+      sets: once.sets,
+    })
+    expect(hasStockLoadLabelChanges(twice)).toBe(false)
+    // Every dumbbell set now counts toward volume.
+    expect(summarizeTonnage(once.sets, once.sessions[0].exerciseSnapshot)).toEqual({
+      tonnage: 135 * 5 * 2 * 3,
+      countedSets: 3,
+      excludedSets: 0,
+      assumedUnitSets: 0,
+    })
+  })
+
+  it('skips malformed snapshot rows and sets of a dumbbell exercise', () => {
+    const hammer = stock('hammer', 'Hammer Curl', {
+      measurement: { loadConvention: 'per_dumbbell' },
+    })
+    const sessions = [
+      { id: 's1', exerciseSnapshot: [null, { exerciseId: 'hammer' }, 'x'] },
+      { id: 's2', exerciseSnapshot: [{ exerciseId: 'hammer', loadConvention: 'kg' }] },
+    ] as unknown as WorkoutSession[]
+    const sets = [
+      { id: 'x1', exerciseId: 'hammer', workoutSessionId: 's1', loadConvention: 'kg' },
+      { id: 'x2', exerciseId: 'hammer', workoutSessionId: 'gone', loadConvention: 'per_dumbbell' },
+      { id: 'x3', exerciseId: 'hammer', loadConvention: 'per_dumbbell' },
+    ] as unknown as LoggedSet[]
+    const changes = stockLoadLabelChanges({ exercises: [hammer], sessions, sets })
+    expect(changes.exercises).toHaveLength(1)
+    expect(changes.sessions).toEqual([])
+    expect(changes.sets).toEqual([])
+  })
+})
+
 // A database exactly as version 8 left it.
 async function createVersion8Database(populate: (legacy: Dexie) => Promise<void>) {
   db.close()
@@ -642,7 +959,7 @@ describe('version 8 to 9 upgrade', () => {
     })
     expect(exerciseById.get('curl')).toEqual({
       ...exercises[1],
-      measurement: { loadConvention: 'per_dumbbell' },
+      measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 2 },
     })
     for (const row of exercises.slice(2)) {
       expect(exerciseById.get(row.id), row.id).toEqual(row)
@@ -655,7 +972,11 @@ describe('version 8 to 9 upgrade', () => {
       ...legacyRun,
       exerciseSnapshot: [
         { ...legacyRun.exerciseSnapshot[0], loadConvention: 'total' },
-        { ...legacyRun.exerciseSnapshot[1], loadConvention: 'per_dumbbell' },
+        {
+          ...legacyRun.exerciseSnapshot[1],
+          loadConvention: 'per_dumbbell',
+          dumbbellCount: 2,
+        },
         legacyRun.exerciseSnapshot[2],
       ],
     })
@@ -681,7 +1002,11 @@ describe('version 8 to 9 upgrade', () => {
       expect(stored.get(original.id), original.id).toEqual(
         convention === undefined
           ? original
-          : { ...original, loadConvention: convention },
+          : {
+              ...original,
+              loadConvention: convention,
+              ...(convention === 'per_dumbbell' ? { dumbbellCount: 2 } : {}),
+            },
       )
     }
 
@@ -695,6 +1020,160 @@ describe('version 8 to 9 upgrade', () => {
     expect(sync.lastSyncedCloudUpdatedAt).toBe(940)
     const state = await getLocalSyncState()
     expect(state.localRevision > state.syncedRevision).toBe(true)
+  })
+
+  it('gives legacy dumbbell history its count, and fills an already per-dumbbell stock exercise', async () => {
+    const exercises = [
+      stock('curl', 'Dumbbell Curl'),
+      stock('tri', 'Overhead Tricep Extension (Dumbbell)'),
+      // Labelled per dumbbell before counts existed.
+      stock('hammer', 'Hammer Curl', { measurement: { loadConvention: 'per_dumbbell' } }),
+      // The user's own exercises and choices.
+      stock('custom', 'Arnold Press', {
+        isCustom: true,
+        measurement: { loadConvention: 'per_dumbbell' },
+      }),
+      stock('renamed', 'My Shrug', { measurement: { loadConvention: 'per_dumbbell' } }),
+      stock('configured', 'Dumbbell Lateral Raise', {
+        measurement: { loadConvention: 'total' },
+      }),
+    ]
+    const legacyRun = legacySession('s1', [
+      { exerciseId: 'curl' },
+      { exerciseId: 'tri' },
+      { exerciseId: 'hammer', loadConvention: 'per_dumbbell' },
+      { exerciseId: 'custom', loadConvention: 'per_dumbbell' },
+      { exerciseId: 'renamed', loadConvention: 'per_dumbbell' },
+      { exerciseId: 'configured', loadConvention: 'total' },
+    ])
+    const olderRun = legacySession('s0', [{ exerciseId: 'hammer' }])
+    const sets: LoggedSet[] = [
+      legacySet('curl-1', 's1', 'curl', { weightLbs: 30, reps: 10 }),
+      legacySet('tri-1', 's1', 'tri', { weightLbs: 50, reps: 10 }),
+      legacySet('hammer-1', 's1', 'hammer', {
+        weightLbs: 25,
+        reps: 10,
+        loadConvention: 'per_dumbbell',
+        setKind: 'working',
+      }),
+      legacySet('hammer-old', 's0', 'hammer', { weightLbs: 20, reps: 10 }),
+      legacySet('custom-1', 's1', 'custom', {
+        weightLbs: 35,
+        reps: 8,
+        loadConvention: 'per_dumbbell',
+      }),
+      legacySet('renamed-1', 's1', 'renamed', {
+        weightLbs: 60,
+        reps: 8,
+        loadConvention: 'per_dumbbell',
+      }),
+      legacySet('configured-1', 's1', 'configured', {
+        weightLbs: 40,
+        reps: 12,
+        loadConvention: 'total',
+      }),
+    ]
+    await createVersion8Database(async (legacy) => {
+      await legacy.table('exercises').bulkAdd(exercises)
+      await legacy.table('workoutSessions').bulkAdd([legacyRun, olderRun])
+      await legacy.table('loggedSets').bulkAdd(sets)
+      await legacy.table('syncState').put(SYNCED_STATE)
+    })
+
+    await db.open()
+    expect(db.verno).toBe(9)
+
+    const exerciseById = new Map(
+      (await db.exercises.toArray()).map((row) => [row.id, row]),
+    )
+    expect(exerciseById.get('curl')?.measurement).toEqual({
+      loadConvention: 'per_dumbbell',
+      dumbbellCount: 2,
+    })
+    expect(exerciseById.get('tri')?.measurement).toEqual({
+      loadConvention: 'per_dumbbell',
+      dumbbellCount: 1,
+    })
+    expect(exerciseById.get('hammer')).toEqual({
+      ...exercises[2],
+      measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 2 },
+    })
+    for (const row of exercises.slice(3)) {
+      expect(exerciseById.get(row.id), row.id).toEqual(row)
+    }
+
+    const s1 = await db.workoutSessions.get('s1')
+    expect(s1?.exerciseSnapshot).toEqual([
+      { ...legacyRun.exerciseSnapshot[0], loadConvention: 'per_dumbbell', dumbbellCount: 2 },
+      { ...legacyRun.exerciseSnapshot[1], loadConvention: 'per_dumbbell', dumbbellCount: 1 },
+      { ...legacyRun.exerciseSnapshot[2], dumbbellCount: 2 },
+      legacyRun.exerciseSnapshot[3],
+      legacyRun.exerciseSnapshot[4],
+      legacyRun.exerciseSnapshot[5],
+    ])
+    // The older run of the already-labelled exercise read as unknown and stays so.
+    expect(await db.workoutSessions.get('s0')).toEqual(olderRun)
+
+    const stored = new Map((await db.loggedSets.toArray()).map((row) => [row.id, row]))
+    const original = new Map(sets.map((row) => [row.id, row]))
+    expect(stored.get('curl-1')).toEqual({
+      ...original.get('curl-1'),
+      loadConvention: 'per_dumbbell',
+      dumbbellCount: 2,
+    })
+    expect(stored.get('tri-1')).toEqual({
+      ...original.get('tri-1'),
+      loadConvention: 'per_dumbbell',
+      dumbbellCount: 1,
+    })
+    expect(stored.get('hammer-1')).toEqual({
+      ...original.get('hammer-1'),
+      dumbbellCount: 2,
+    })
+    for (const id of ['hammer-old', 'custom-1', 'renamed-1', 'configured-1']) {
+      expect(stored.get(id), id).toEqual(original.get(id))
+    }
+
+    // Volume now counts the stock dumbbell work and still excludes the
+    // custom and renamed per-dumbbell sets that have no count.
+    expect(
+      summarizeTonnage(
+        (await db.loggedSets.where('workoutSessionId').equals('s1').toArray()),
+        s1?.exerciseSnapshot,
+      ),
+    ).toEqual({
+      tonnage: 30 * 2 * 10 + 50 * 1 * 10 + 25 * 2 * 10 + 40 * 12,
+      countedSets: 4,
+      excludedSets: 2,
+      assumedUnitSets: 0,
+    })
+
+    const sync = (await db.syncState.get('local')) as LocalSyncState
+    expect(sync.localRevision).toBe(6)
+    expect(sync.syncedRevision).toBe(5)
+  })
+
+  it('changes nothing when the only dumbbell exercises are already counted', async () => {
+    const exercises = [
+      stock('hammer', 'Hammer Curl', {
+        measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 1 },
+      }),
+    ]
+    const session = legacySession('s', [
+      { exerciseId: 'hammer', loadConvention: 'per_dumbbell' },
+    ])
+    const set = legacySet('a', 's', 'hammer', { loadConvention: 'per_dumbbell' })
+    await createVersion8Database(async (legacy) => {
+      await legacy.table('exercises').bulkAdd(exercises)
+      await legacy.table('workoutSessions').add(session)
+      await legacy.table('loggedSets').add(set)
+      await legacy.table('syncState').put(SYNCED_STATE)
+    })
+    await db.open()
+    expect(await db.exercises.toArray()).toEqual(exercises)
+    expect(await db.workoutSessions.toArray()).toEqual([session])
+    expect(await db.loggedSets.toArray()).toEqual([set])
+    expect(await db.syncState.get('local')).toEqual(SYNCED_STATE)
   })
 
   it('adds the change to edits that are already pending', async () => {
@@ -778,13 +1257,23 @@ async function legacyPayload() {
     stock('configured', 'Lat Pulldown', {
       measurement: { loadConvention: 'machine_setting' },
     }),
+    // Written before counts existed: one untouched, one already per dumbbell.
+    stock('curl', 'Dumbbell Curl'),
+    stock('hammer', 'Hammer Curl', { measurement: { loadConvention: 'per_dumbbell' } }),
   ])
   await db.workoutSessions.add(
-    legacySession('s', [{ exerciseId: 'bench' }, { exerciseId: 'configured' }]),
+    legacySession('s', [
+      { exerciseId: 'bench' },
+      { exerciseId: 'configured' },
+      { exerciseId: 'curl' },
+      { exerciseId: 'hammer', loadConvention: 'per_dumbbell' },
+    ]),
   )
   await db.loggedSets.bulkAdd([
     legacySet('a', 's', 'bench'),
     legacySet('b', 's', 'configured', { weightLbs: 9 }),
+    legacySet('c', 's', 'curl', { weightLbs: 30 }),
+    legacySet('d', 's', 'hammer', { weightLbs: 25, loadConvention: 'per_dumbbell' }),
   ])
   const payload = await buildExportPayload()
   await Promise.all(db.tables.map((table) => table.clear()))
@@ -797,13 +1286,33 @@ async function expectLabelled() {
   expect((await db.exercises.get('configured'))?.measurement).toEqual({
     loadConvention: 'machine_setting',
   })
+  expect((await db.exercises.get('curl'))?.measurement).toEqual({
+    loadConvention: 'per_dumbbell',
+    dumbbellCount: 2,
+  })
+  expect((await db.exercises.get('hammer'))?.measurement).toEqual({
+    loadConvention: 'per_dumbbell',
+    dumbbellCount: 2,
+  })
   const session = await db.workoutSessions.get('s')
-  expect(session?.exerciseSnapshot.map((row) => row.loadConvention)).toEqual([
-    'total',
-    undefined,
+  expect(
+    session?.exerciseSnapshot.map((row) => [row.loadConvention, row.dumbbellCount]),
+  ).toEqual([
+    ['total', undefined],
+    [undefined, undefined],
+    ['per_dumbbell', 2],
+    ['per_dumbbell', 2],
   ])
   expect((await db.loggedSets.get('a'))?.loadConvention).toBe('total')
   expect((await db.loggedSets.get('b'))?.loadConvention).toBeUndefined()
+  expect(await db.loggedSets.get('c')).toMatchObject({
+    loadConvention: 'per_dumbbell',
+    dumbbellCount: 2,
+  })
+  expect(await db.loggedSets.get('d')).toMatchObject({
+    loadConvention: 'per_dumbbell',
+    dumbbellCount: 2,
+  })
 }
 
 describe('backup import and cloud restore', () => {
@@ -815,6 +1324,17 @@ describe('backup import and cloud restore', () => {
     )
     await db.exercises.update(bench!.id, {
       measurement: { loadConvention: 'machine_setting' },
+    })
+    expect((await readLocalRestoreInfo()).personalData).toBe(true)
+  })
+
+  it('counts a changed dumbbell count on a stock exercise as local personal data', async () => {
+    await seedIfEmpty()
+    const curl = (await db.exercises.toArray()).find(
+      (row) => row.name === 'Dumbbell Curl',
+    )
+    await db.exercises.update(curl!.id, {
+      measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 1 },
     })
     expect((await readLocalRestoreInfo()).personalData).toBe(true)
   })

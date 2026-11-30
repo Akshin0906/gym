@@ -115,9 +115,24 @@ def estimated_one_rep_max_for_load(
 
 
 def set_volume_for_load(
-    weight_lbs: Any, reps: Any, convention: Any = "unknown"
+    weight_lbs: Any,
+    reps: Any,
+    convention: Any = "unknown",
+    dumbbell_count: Any = None,
 ) -> float | None:
-    """Tonnage only where the recorded number is a real external load."""
+    """Tonnage only where the recorded number is a real external load.
+
+    A per-dumbbell number counts once the number of dumbbells (1 or 2) was
+    recorded: weight x count x reps. Without a count it stays excluded.
+    Mirrors setVolumeForLoad in src/lib/analytics.ts.
+    """
+    if load_convention(convention) == "per_dumbbell":
+        # bool is an int subclass; True must not read as a count of 1.
+        if isinstance(dumbbell_count, bool) or dumbbell_count not in (1, 2):
+            return None
+        if not finite_number(weight_lbs) or not finite_number(reps):
+            return None
+        return float(weight_lbs) * float(dumbbell_count) * float(reps)
     if not load_semantics(convention)["supportsTonnage"]:
         return None
     if not finite_number(weight_lbs) or not finite_number(reps):

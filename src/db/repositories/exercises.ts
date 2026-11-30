@@ -1,7 +1,7 @@
 import { db } from '../schema'
 import type { Exercise, ExerciseMeasurement, MuscleGroup } from '../types'
 import { normalizedExerciseName } from '../../lib/exerciseName'
-import { isLoadConvention } from '../../lib/measurement'
+import { isDumbbellCount, isLoadConvention } from '../../lib/measurement'
 import { normalizeSecondaryMuscles } from '../../lib/muscles'
 import { isValidRestSeconds } from '../../lib/restTimer'
 import { mutateLocalData } from './syncState'
@@ -54,7 +54,25 @@ function validatedInput(input: ExerciseInput): {
   ) {
     throw new Error('Unknown load convention')
   }
+  if (
+    input.measurement?.dumbbellCount !== undefined &&
+    !isDumbbellCount(input.measurement.dumbbellCount)
+  ) {
+    throw new Error('Dumbbell count must be 1 or 2')
+  }
   return { name, normalizedName: normalizedExerciseName(name) }
+}
+
+// The measurement block to store for a recorded convention. The dumbbell count
+// is kept only beside `per_dumbbell`, the one unit it qualifies, so switching
+// to another unit drops it.
+function storedMeasurement(
+  measurement: ExerciseMeasurement,
+): ExerciseMeasurement {
+  return measurement.loadConvention === 'per_dumbbell' &&
+    isDumbbellCount(measurement.dumbbellCount)
+    ? { loadConvention: 'per_dumbbell', dumbbellCount: measurement.dumbbellCount }
+    : { loadConvention: measurement.loadConvention }
 }
 
 function measurementPatch(
@@ -64,7 +82,7 @@ function measurementPatch(
   // rows legacy instead of stamping them with a guessed convention.
   if (input.measurement === undefined) return {}
   if (input.measurement.loadConvention === 'unknown') return {}
-  return { measurement: { loadConvention: input.measurement.loadConvention } }
+  return { measurement: storedMeasurement(input.measurement) }
 }
 
 export async function createCustomExercise(
@@ -134,7 +152,7 @@ export async function updateExercise(
     } else if (input.measurement.loadConvention === 'unknown') {
       delete next.measurement
     } else {
-      next.measurement = { loadConvention: input.measurement.loadConvention }
+      next.measurement = storedMeasurement(input.measurement)
     }
     await db.exercises.put(next)
   })

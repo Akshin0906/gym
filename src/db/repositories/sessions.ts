@@ -2,10 +2,11 @@ import Dexie from 'dexie'
 import { db } from '../schema'
 import { estimated1RMForLoad } from '../../lib/analytics'
 import {
-  exerciseLoadConvention,
+  exerciseFrozenLoadFields,
   isLoadConvention,
   isSetKind,
   resolveSetLoadConvention,
+  resolveSnapshotDumbbellCount,
   setKindOf,
 } from '../../lib/measurement'
 import { assertPostWorkoutFeedback } from '../../lib/postWorkoutFeedback'
@@ -16,6 +17,7 @@ import {
   isPerceivedRecoveryScore,
 } from '../../lib/preWorkoutCheckIn'
 import type {
+  DumbbellCount,
   LoadConvention,
   LoggedSet,
   PerceivedRecoveryScore,
@@ -128,9 +130,11 @@ export async function startSession(
       // explicit `unknown`. Writing it even when nothing is configured is the
       // point: an absent field is indistinguishable from a legacy row, and a
       // later edit to the exercise must never change how this session reads.
+      // The dumbbell count is frozen with it, by the same rule.
       for (const row of snapshot) {
-        row.loadConvention = exerciseLoadConvention(
-          await db.exercises.get(row.exerciseId),
+        Object.assign(
+          row,
+          exerciseFrozenLoadFields(await db.exercises.get(row.exerciseId)),
         )
       }
 
@@ -350,9 +354,7 @@ export async function appendExerciseToSession(
         targetSets: 0,
         targetRepRange: '',
         // Frozen now, because now is when this exercise entered the session.
-        loadConvention: exerciseLoadConvention(
-          await db.exercises.get(exerciseId),
-        ),
+        ...exerciseFrozenLoadFields(await db.exercises.get(exerciseId)),
       },
     ]
     await db.workoutSessions.update(sessionId, { exerciseSnapshot: snap })
@@ -516,9 +518,13 @@ export async function logSet(args: {
     const plannedRow = session.exerciseSnapshot.find(
       (row) => row.exerciseId === args.exerciseId,
     )
-    const convention = isLoadConvention(plannedRow?.loadConvention)
-      ? plannedRow.loadConvention
-      : exerciseLoadConvention(await db.exercises.get(args.exerciseId))
+    // The dumbbell count travels with the convention it qualifies: from the
+    // plan row when the plan row supplies the convention, otherwise from the
+    // exercise. The two sources are never mixed.
+    const frozen = isLoadConvention(plannedRow?.loadConvention)
+      ? frozenFieldsFromPlanRow(plannedRow, plannedRow.loadConvention)
+      : exerciseFrozenLoadFields(await db.exercises.get(args.exerciseId))
+    const convention = frozen.loadConvention
     assertWeightForConvention(args.weightLbs, convention)
     await db.loggedSets.add({
       id,
@@ -533,12 +539,25 @@ export async function logSet(args: {
       // fact ("nothing was configured then"), and it is what stops a later
       // metadata edit from reinterpreting this row.
       loadConvention: convention,
+      ...(frozen.dumbbellCount !== undefined
+        ? { dumbbellCount: frozen.dumbbellCount }
+        : {}),
       // Edits made from a completed session's History screen belong to that
       // session's chronology, not to the day the correction was entered.
       loggedAt,
     })
   })
   return { id, setNumber }
+}
+
+function frozenFieldsFromPlanRow(
+  row: SessionExerciseSnapshot,
+  loadConvention: LoadConvention,
+): { loadConvention: LoadConvention; dumbbellCount?: DumbbellCount } {
+  const dumbbellCount = resolveSnapshotDumbbellCount(row)
+  return dumbbellCount !== undefined
+    ? { loadConvention, dumbbellCount }
+    : { loadConvention }
 }
 
 export async function updateSet(
@@ -817,12 +836,16 @@ export async function swapExerciseInSession(
       let doneExerciseIds = s.doneExerciseIds ?? []
       if (loggedCount === 0) {
         // No work to preserve: replace in place with identical targets.
-        snapshot[sourceIndex] = {
+        // The row now describes the replacement, so a dumbbell count the
+        // original exercise froze must not survive onto it.
+        const replaced: SessionExerciseSnapshot = {
           ...source,
           exerciseId: toExerciseId,
-          loadConvention: exerciseLoadConvention(
-            await db.exercises.get(toExerciseId),
-          ),
+        }
+        delete replaced.dumbbellCount
+        snapshot[sourceIndex] = {
+          ...replaced,
+          ...exerciseFrozenLoadFields(await db.exercises.get(toExerciseId)),
         }
         doneExerciseIds = doneExerciseIds.filter(
           (id) => id !== fromExerciseId && id !== toExerciseId,
@@ -838,9 +861,7 @@ export async function swapExerciseInSession(
           order: source.order + 1,
           targetSets: Math.max(0, remainingSets),
           targetRepRange: source.targetRepRange,
-          loadConvention: exerciseLoadConvention(
-            await db.exercises.get(toExerciseId),
-          ),
+          ...exerciseFrozenLoadFields(await db.exercises.get(toExerciseId)),
         })
         doneExerciseIds = doneExerciseIds.filter((id) => id !== toExerciseId)
         if (!doneExerciseIds.includes(fromExerciseId)) {

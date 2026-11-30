@@ -2093,6 +2093,154 @@ describe('Coach actions and the measurement schema', () => {
     ).resolves.toMatchObject({ setNumber: 1 })
   })
 
+  it('freezes the dumbbell count on every plan row the Coach creates, and never carries one over', async () => {
+    const pair: Exercise = {
+      ...exercise('pair'),
+      measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 2 },
+    }
+    const single: Exercise = {
+      ...exercise('single'),
+      measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 1 },
+    }
+    const uncounted = measuredExercise('uncounted', 'per_dumbbell')
+    await db.exercises.bulkAdd([
+      exercise('a'),
+      exercise('b'),
+      measuredExercise('t', 'total'),
+      pair,
+      single,
+      uncounted,
+    ])
+    await db.workoutSessions.add({
+      ...activeSession(),
+      exerciseSnapshot: [
+        {
+          exerciseId: 'a',
+          order: 0,
+          targetSets: 3,
+          targetRepRange: '8-10',
+          loadConvention: 'per_dumbbell',
+          dumbbellCount: 2,
+        },
+        { exerciseId: 'b', order: 1, targetSets: 3, targetRepRange: '10-12' },
+      ],
+    })
+
+    // Unperformed swap onto a total-load exercise: the old count must go.
+    await applyCoachActionPlan({
+      proposalId: 'p-swap-count',
+      rawPlan: plan({
+        type: 'swap_active_exercise',
+        sessionId: 'session',
+        fromExerciseId: 'a',
+        toExerciseId: 't',
+        targetSets: 3,
+        repRange: '6-8',
+      }),
+      currentStateHash: HASH,
+      currentActionStateHashes: actionStateHashes(),
+    })
+    let snapshot = (await db.workoutSessions.get('session'))!.exerciseSnapshot
+    expect(snapshot[0].exerciseId).toBe('t')
+    expect(snapshot[0].loadConvention).toBe('total')
+    expect(snapshot[0]).not.toHaveProperty('dumbbellCount')
+
+    // Mid-workout add of a counted dumbbell exercise.
+    await applyCoachActionPlan({
+      proposalId: 'p-add-count',
+      rawPlan: plan({
+        type: 'add_active_exercise',
+        sessionId: 'session',
+        exerciseId: 'single',
+        position: 2,
+        targetSets: 2,
+        repRange: '10-12',
+      }),
+      currentStateHash: HASH,
+      currentActionStateHashes: actionStateHashes(),
+    })
+    snapshot = (await db.workoutSessions.get('session'))!.exerciseSnapshot
+    expect(snapshot[2]).toMatchObject({
+      exerciseId: 'single',
+      loadConvention: 'per_dumbbell',
+      dumbbellCount: 1,
+    })
+
+    // Performed swap: the replacement row is new and freezes its own count.
+    await db.loggedSets.add({
+      id: 'performed-b',
+      workoutSessionId: 'session',
+      exerciseId: 'b',
+      setNumber: 1,
+      weightLbs: 100,
+      reps: 8,
+      rpe: null,
+      loggedAt: 5,
+      loadConvention: 'unknown',
+    })
+    await applyCoachActionPlan({
+      proposalId: 'p-swap-worked-count',
+      rawPlan: plan({
+        type: 'swap_active_exercise',
+        sessionId: 'session',
+        fromExerciseId: 'b',
+        toExerciseId: 'pair',
+        targetSets: 2,
+        repRange: '10-12',
+      }),
+      currentStateHash: HASH,
+      currentActionStateHashes: actionStateHashes(),
+    })
+    snapshot = (await db.workoutSessions.get('session'))!.exerciseSnapshot
+    const pairRow = snapshot.find((row) => row.exerciseId === 'pair')
+    expect(pairRow).toMatchObject({ loadConvention: 'per_dumbbell', dumbbellCount: 2 })
+    expect(snapshot.find((row) => row.exerciseId === 'b')).not.toHaveProperty(
+      'dumbbellCount',
+    )
+
+    // One-time workout: counted, uncounted and non-dumbbell rows.
+    await db.workoutSessions.clear()
+    const result = await applyCoachActionPlan({
+      proposalId: 'p-one-time-count',
+      rawPlan: plan(
+        {
+          type: 'create_one_time_workout',
+          name: 'Arms',
+          exercises: [
+            { exerciseId: 'pair', targetSets: 3, repRange: '8-12' },
+            { exerciseId: 'uncounted', targetSets: 3, repRange: '8-12' },
+            { exerciseId: 't', targetSets: 3, repRange: '8-12' },
+          ],
+        },
+        'one_time_workout',
+      ),
+      currentStateHash: HASH,
+      currentActionStateHashes: actionStateHashes(),
+    })
+    const created = await db.workoutSessions.get(result.activeSessionId!)
+    expect(created?.exerciseSnapshot[0]).toMatchObject({
+      exerciseId: 'pair',
+      loadConvention: 'per_dumbbell',
+      dumbbellCount: 2,
+    })
+    expect(created?.exerciseSnapshot[1].loadConvention).toBe('per_dumbbell')
+    expect(created?.exerciseSnapshot[1]).not.toHaveProperty('dumbbellCount')
+    expect(created?.exerciseSnapshot[2]).not.toHaveProperty('dumbbellCount')
+
+    // A set logged into the Coach-created row carries the row's count.
+    await recordPreWorkoutCheckIn(created!.id, 7)
+    await logSet({
+      sessionId: created!.id,
+      exerciseId: 'pair',
+      weightLbs: 30,
+      reps: 10,
+      rpe: null,
+    })
+    expect(
+      (await db.loggedSets.where('workoutSessionId').equals(created!.id).toArray())[0],
+    ).toMatchObject({ loadConvention: 'per_dumbbell', dumbbellCount: 2 })
+  })
+
   it('makes a plan stale when the exercise measurement changed underneath it', async () => {
     // A plan proposed while an exercise was total-load means something
     // different once it is assistance, so the action-state hash must move.

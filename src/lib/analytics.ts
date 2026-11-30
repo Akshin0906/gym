@@ -6,6 +6,7 @@ import {
   subWeeks,
 } from 'date-fns'
 import type {
+  DumbbellCount,
   Exercise,
   LoadConvention,
   LoggedSet,
@@ -14,8 +15,10 @@ import type {
 } from '../db/types'
 import {
   exerciseLoadConvention,
+  isDumbbellCount,
   loadConventionsComparableForProgression,
   loadSemantics,
+  resolveSetDumbbellCount,
   resolveSetLoadConvention,
   setKindOf,
 } from './measurement'
@@ -82,11 +85,20 @@ export function setVolume(weightLbs: number, reps: number): number {
 }
 
 // Tonnage is only defined for conventions whose number is a real external load.
+// A per-dumbbell number becomes one once the number of dumbbells is known:
+// weight x count x reps. Without a recorded count it stays excluded.
+// automation/shared_fixtures/calculations.json pins this for the Python
+// supervisor too; change both or neither.
 export function setVolumeForLoad(
   weightLbs: number,
   reps: number,
   convention: LoadConvention,
+  dumbbellCount?: DumbbellCount,
 ): number | null {
+  if (convention === 'per_dumbbell') {
+    if (!isDumbbellCount(dumbbellCount)) return null
+    return setVolume(weightLbs * dumbbellCount, reps)
+  }
   if (!loadSemantics(convention).supportsTonnage) return null
   return setVolume(weightLbs, reps)
 }
@@ -230,7 +242,7 @@ export interface WeeklyVolumeRow {
 export interface WeeklyVolumeResult {
   rows: WeeklyVolumeRow[]
   // Sets whose load convention has no meaningful tonnage (machine settings,
-  // assistance, bodyweight-only). Reported so the chart can say what it left
+  // assistance, bodyweight-only, per dumbbell with no recorded count). Reported so the chart can say what it left
   // out instead of silently under-reporting.
   excludedSetCount: number
   // True when at least one included set only *assumed* pounds (legacy row).
@@ -258,8 +270,15 @@ export function buildWeeklyVolumeDetailed(
   for (const s of sets) {
     const exercise = exercises.get(s.exerciseId)
     if (!exercise) continue
+    // Read from the set alone, like its convention: these builders have no
+    // session plan rows to hand.
     const convention = resolveSetLoadConvention(s)
-    const v = setVolumeForLoad(s.weightLbs, s.reps, convention)
+    const v = setVolumeForLoad(
+      s.weightLbs,
+      s.reps,
+      convention,
+      resolveSetDumbbellCount(s),
+    )
     if (v === null) {
       excludedSetCount += 1
       continue
@@ -322,7 +341,12 @@ export function buildWeeklyTonnage(
       }
       buckets.set(key, bucket)
     }
-    const v = setVolumeForLoad(s.weightLbs, s.reps, resolveSetLoadConvention(s))
+    const v = setVolumeForLoad(
+      s.weightLbs,
+      s.reps,
+      resolveSetLoadConvention(s),
+      resolveSetDumbbellCount(s),
+    )
     if (v === null) {
       bucket.excludedSets += 1
       continue
@@ -336,7 +360,9 @@ export function buildWeeklyTonnage(
 }
 
 export interface TonnageSummary {
-  // Sum of weight x reps over sets whose convention supports tonnage. Each set
+  // Sum of weight x reps over sets whose convention supports tonnage, plus
+  // weight x dumbbell count x reps for per-dumbbell sets with a recorded
+  // count. Each set
   // is counted exactly once — muscle attribution is never summed back up,
   // because primary + weighted secondary would double count the same work.
   tonnage: number
@@ -357,8 +383,14 @@ export function summarizeTonnage(
   let excludedSets = 0
   let assumedUnitSets = 0
   for (const s of sets) {
-    const convention = resolveSetLoadConvention(s, snapshotByExercise.get(s.exerciseId))
-    const v = setVolumeForLoad(s.weightLbs, s.reps, convention)
+    const snapshot = snapshotByExercise.get(s.exerciseId)
+    const convention = resolveSetLoadConvention(s, snapshot)
+    const v = setVolumeForLoad(
+      s.weightLbs,
+      s.reps,
+      convention,
+      resolveSetDumbbellCount(s, snapshot),
+    )
     if (v === null) {
       excludedSets += 1
       continue

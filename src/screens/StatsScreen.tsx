@@ -336,7 +336,7 @@ export function StatsScreen() {
             {summary.warmupSets7d > 0 &&
               ` ${summary.warmupSets7d} warm-up set${summary.warmupSets7d === 1 ? '' : 's'} excluded from the set count.`}
             {summary.tonnage.excludedSets > 0 &&
-              ` ${summary.tonnage.excludedSets} set${summary.tonnage.excludedSets === 1 ? '' : 's'} excluded from volume (recorded per dumbbell, as a machine setting, as assistance, or as added bodyweight).`}
+              ` ${summary.tonnage.excludedSets} set${summary.tonnage.excludedSets === 1 ? '' : 's'} excluded from volume (recorded per dumbbell with no dumbbell count, as a machine setting, as assistance, or as added bodyweight).`}
             {summary.tonnage.assumedUnitSets > 0 &&
               ` ${summary.tonnage.assumedUnitSets} set${summary.tonnage.assumedUnitSets === 1 ? '' : 's'} assume pounds because no load unit was recorded.`}
           </p>
@@ -598,7 +598,7 @@ export function StatsScreen() {
             of the rows above. Tonnage is not a cross-exercise score of muscle
             growth.
             {tonnageWeeks.some((row) => (row?.excludedSets ?? 0) > 0) &&
-              ' Sets recorded per dumbbell, as a machine setting, as assistance, or as added bodyweight are excluded, because those numbers are not a total weight lifted.'}
+              ' Sets recorded as a machine setting, as assistance, as added bodyweight, or per dumbbell with no dumbbell count are excluded, because those numbers are not a total weight lifted. Per-dumbbell sets with a count are counted as weight × dumbbells × reps.'}
           </p>
         </section>
 

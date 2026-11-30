@@ -301,7 +301,7 @@ function FactTiles({
       {volume && (volume.excludedSets > 0 || volume.assumedUnitSets > 0) && (
         <p className="col-span-3 text-xs text-[var(--color-fg-dim)]">
           {volume.excludedSets > 0 &&
-            `Volume counts ${volume.countedSets} of ${volume.countedSets + volume.excludedSets} logged sets. Only total weight in pounds contributes. `}
+            `Volume counts ${volume.countedSets} of ${volume.countedSets + volume.excludedSets} logged sets. Only weight in pounds contributes: total weight, or per-dumbbell weight with a recorded dumbbell count. `}
           {volume.assumedUnitSets > 0 &&
             `Pounds assumed for ${volume.assumedUnitSets} ${volume.assumedUnitSets === 1 ? 'set' : 'sets'} with no recorded unit.`}
         </p>

@@ -1,6 +1,6 @@
 import { db } from './schema'
 import { normalizedExerciseName } from '../lib/exerciseName'
-import { stockLoadConvention } from './stockLoadConventions'
+import { stockMeasurement } from './stockLoadConventions'
 import type { Exercise } from './types'
 
 // Secondary muscles list the muscles a lift meaningfully trains beyond its
@@ -116,16 +116,15 @@ export const SEED_EXERCISES: Omit<Exercise, 'id' | 'createdAt'>[] = [
 ]
 
 // A fresh library starts with the unit each stock exercise is logged in, where
-// the name settles it (see stockLoadConventions.ts), so its first sets are
-// recorded with a unit rather than as `unknown`.
+// the name settles it, and the dumbbell count for a dumbbell exercise (see
+// stockLoadConventions.ts), so its first sets are recorded with a unit rather
+// than as `unknown`, and dumbbell sets count toward volume.
 export function seedExerciseRows(now: number): Exercise[] {
   return SEED_EXERCISES.map((e) => {
-    const convention = stockLoadConvention(e.name)
+    const measurement = stockMeasurement(e.name)
     return {
       ...e,
-      ...(convention !== undefined
-        ? { measurement: { loadConvention: convention } }
-        : {}),
+      ...(measurement !== undefined ? { measurement } : {}),
       id: crypto.randomUUID(),
       createdAt: now,
       normalizedName: normalizedExerciseName(e.name),

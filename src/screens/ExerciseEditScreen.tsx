@@ -8,8 +8,15 @@ import {
   updateExercise,
   type ExerciseInput,
 } from '../db/repositories/exercises'
-import { LOAD_CONVENTIONS, type Exercise, type LoadConvention, type MuscleGroup } from '../db/types'
-import { LOAD_CONVENTION_LABELS } from '../lib/measurement'
+import {
+  LOAD_CONVENTIONS,
+  type DumbbellCount,
+  type Exercise,
+  type ExerciseMeasurement,
+  type LoadConvention,
+  type MuscleGroup,
+} from '../db/types'
+import { LOAD_CONVENTION_LABELS, isDumbbellCount } from '../lib/measurement'
 import {
   MUSCLE_LABEL,
   MUSCLE_ORDER,
@@ -60,9 +67,16 @@ export function ExerciseEditScreen() {
           notes: e.notes,
           defaultRestSeconds: e.defaultRestSeconds,
           hiddenFromLibrary: e.hiddenFromLibrary,
-          measurement: {
-            loadConvention: e.measurement?.loadConvention ?? 'unknown',
-          },
+          // A per-dumbbell exercise saved before counts existed shows no
+          // count selected, rather than a guessed one that a save would store.
+          measurement:
+            e.measurement?.loadConvention === 'per_dumbbell' &&
+            isDumbbellCount(e.measurement.dumbbellCount)
+              ? {
+                  loadConvention: 'per_dumbbell',
+                  dumbbellCount: e.measurement.dumbbellCount,
+                }
+              : { loadConvention: e.measurement?.loadConvention ?? 'unknown' },
         })
       }
       setLoading(false)
@@ -244,9 +258,10 @@ export function ExerciseEditScreen() {
               onChange={(e) =>
                 setInput({
                   ...input,
-                  measurement: {
-                    loadConvention: e.target.value as LoadConvention,
-                  },
+                  measurement: measurementForUnit(
+                    input.measurement,
+                    e.target.value as LoadConvention,
+                  ),
                 })
               }
               className="field"
@@ -263,6 +278,53 @@ export function ExerciseEditScreen() {
               changing this never rewrites old charts.
             </span>
           </Field>
+
+          {input.measurement?.loadConvention === 'per_dumbbell' && (
+            <div>
+              <span
+                id="dumbbell-count-label"
+                className="block text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] mb-1.5"
+              >
+                Dumbbells per set
+              </span>
+              <div
+                className="inline-flex bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-0.5"
+                role="group"
+                aria-labelledby="dumbbell-count-label"
+              >
+                {DUMBBELL_COUNT_OPTIONS.map((count) => {
+                  const on = input.measurement?.dumbbellCount === count
+                  return (
+                    <button
+                      type="button"
+                      key={count}
+                      onClick={() =>
+                        setInput({
+                          ...input,
+                          measurement: {
+                            loadConvention: 'per_dumbbell',
+                            dumbbellCount: count,
+                          },
+                        })
+                      }
+                      aria-pressed={on}
+                      className={`min-h-11 min-w-11 text-sm font-medium px-4 py-1 rounded-md transition-colors nums ${
+                        on
+                          ? 'bg-[var(--color-surface-2)] text-[var(--color-fg)]'
+                          : 'text-[var(--color-fg-faint)]'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  )
+                })}
+              </div>
+              <span className="block text-xs text-[var(--color-fg-faint)] mt-1.5">
+                1 is a single dumbbell held in both hands; 2 covers a pair or
+                both arms.
+              </span>
+            </div>
+          )}
 
           {!isNew && existing && (
             <div className="pt-3 border-t border-[var(--color-border)] space-y-3">
@@ -313,6 +375,23 @@ export function ExerciseEditScreen() {
       )}
     </>
   )
+}
+
+const DUMBBELL_COUNT_OPTIONS: readonly DumbbellCount[] = [1, 2]
+
+// Switching to per dumbbell starts at two dumbbells (the common case);
+// staying on it keeps the chosen count; any other unit drops it.
+function measurementForUnit(
+  current: ExerciseMeasurement | undefined,
+  loadConvention: LoadConvention,
+): ExerciseMeasurement {
+  if (loadConvention !== 'per_dumbbell') return { loadConvention }
+  if (current?.loadConvention === 'per_dumbbell') {
+    return isDumbbellCount(current.dumbbellCount)
+      ? { loadConvention, dumbbellCount: current.dumbbellCount }
+      : { loadConvention }
+  }
+  return { loadConvention, dumbbellCount: 2 }
 }
 
 function Field({

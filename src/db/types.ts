@@ -37,7 +37,14 @@ export const LOAD_CONVENTIONS: readonly LoadConvention[] = [
 // lib/measurement.ts fills the compatible defaults rather than guessing units.
 export interface ExerciseMeasurement {
   loadConvention: LoadConvention
+  // How many dumbbells one logged number is multiplied by for volume. Only
+  // meaningful alongside `per_dumbbell`: 1 is a single dumbbell (held in one
+  // or both hands), 2 is a pair or both arms. Absent means it was never
+  // recorded, and such sets stay out of volume totals.
+  dumbbellCount?: DumbbellCount
 }
+
+export type DumbbellCount = 1 | 2
 
 export interface Exercise {
   id: string
@@ -109,6 +116,8 @@ export interface SessionExerciseSnapshot {
   // Frozen at session start so later edits to the exercise never rewrite how an
   // old session's numbers should be read.
   loadConvention?: LoadConvention
+  // Frozen with `loadConvention`, and only alongside `per_dumbbell`.
+  dumbbellCount?: DumbbellCount
 }
 
 export type SliderValue = 1 | 2 | 3 | 4 | 5
@@ -294,6 +303,8 @@ export interface LoggedSet {
   // Denormalized from the exercise at log time. Editing an exercise's load
   // convention later must not silently re-interpret sets already recorded.
   loadConvention?: LoadConvention
+  // Frozen with `loadConvention`, and only alongside `per_dumbbell`.
+  dumbbellCount?: DumbbellCount
 }
 
 // Device-local mirror bookkeeping. `localRevision` advances inside the same

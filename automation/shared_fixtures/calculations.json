@@ -417,10 +417,50 @@
       "expected": 1000
     },
     {
-      "name": "per dumbbell has no defined tonnage",
+      "name": "per dumbbell with no recorded count has no defined tonnage",
       "weightLbs": 40,
       "reps": 10,
       "convention": "per_dumbbell",
+      "expected": null
+    },
+    {
+      "name": "per dumbbell with a pair counts both dumbbells",
+      "weightLbs": 40,
+      "reps": 10,
+      "convention": "per_dumbbell",
+      "dumbbellCount": 2,
+      "expected": 800
+    },
+    {
+      "name": "per dumbbell with a single dumbbell counts it once",
+      "weightLbs": 40,
+      "reps": 10,
+      "convention": "per_dumbbell",
+      "dumbbellCount": 1,
+      "expected": 400
+    },
+    {
+      "name": "per dumbbell with an invalid count has no defined tonnage",
+      "weightLbs": 40,
+      "reps": 10,
+      "convention": "per_dumbbell",
+      "dumbbellCount": 3,
+      "expected": null
+    },
+    {
+      "name": "a dumbbell count does not change a total load",
+      "weightLbs": 100,
+      "reps": 10,
+      "convention": "total",
+      "dumbbellCount": 2,
+      "expected": 1000
+    },
+    {
+      "name": "a dumbbell count does not give a machine setting tonnage",
+      "weightLbs": 7,
+      "reps": 10,
+      "convention": "machine_setting",
+      "dumbbellCount": 2,
       "expected": null
     },
     {

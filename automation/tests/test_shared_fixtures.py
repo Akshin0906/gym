@@ -170,7 +170,10 @@ class SharedCalculationFixtureTests(unittest.TestCase):
         for case in FIXTURES["setVolumeForLoad"]:
             with self.subTest(case["name"]):
                 actual = runner.set_volume_for_load(
-                    case["weightLbs"], case["reps"], case["convention"]
+                    case["weightLbs"],
+                    case["reps"],
+                    case["convention"],
+                    case.get("dumbbellCount"),
                 )
                 self.assertTrue(
                     approximately(actual, case["expected"]),

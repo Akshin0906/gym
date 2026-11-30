@@ -3,7 +3,11 @@ import { db } from '../schema'
 import { addAiNote } from './aiMemory'
 import { createCustomExercise } from './exercises'
 import { mutateLocalData } from './syncState'
-import { deriveRepBounds, exerciseLoadConvention } from '../../lib/measurement'
+import {
+  deriveRepBounds,
+  exerciseFrozenLoadFields,
+  type FrozenLoadFields,
+} from '../../lib/measurement'
 import {
   hashActiveWorkoutActionState,
   hashAiMemoryActionState,
@@ -13,7 +17,6 @@ import {
 } from '../../lib/chatContext'
 import type {
   Exercise,
-  LoadConvention,
   MuscleGroup,
   RepBounds,
   SessionExerciseSnapshot,
@@ -803,14 +806,15 @@ function withCoachRepTarget<T extends { targetRepRange: string; repBounds?: RepB
 // The measurement a NEW plan row must freeze: the destination exercise's
 // current convention, written explicitly (including `unknown`) so a later
 // exercise edit cannot reinterpret it and so a bodyweight or assistance plan
-// accepts a legitimate zero load.
-function frozenConventionFor(exercise: Exercise | undefined): LoadConvention {
-  return exerciseLoadConvention(exercise)
+// accepts a legitimate zero load — and its dumbbell count, when it has one.
+// Spread into the row.
+function frozenConventionFor(exercise: Exercise | undefined): FrozenLoadFields {
+  return exerciseFrozenLoadFields(exercise)
 }
 
 function snapshotFromPlan(
   exercises: PlannedExercise[],
-  conventions: Map<string, LoadConvention>,
+  conventions: Map<string, FrozenLoadFields>,
 ): SessionExerciseSnapshot[] {
   return exercises.map((exercise, order) => {
     const bounds = coachRepBounds(exercise.repRange)
@@ -820,7 +824,7 @@ function snapshotFromPlan(
       targetSets: exercise.targetSets,
       targetRepRange: exercise.repRange,
       ...(bounds !== undefined ? { repBounds: bounds } : {}),
-      loadConvention: conventions.get(exercise.exerciseId) ?? 'unknown',
+      ...(conventions.get(exercise.exerciseId) ?? { loadConvention: 'unknown' }),
     }
   })
 }
@@ -828,10 +832,10 @@ function snapshotFromPlan(
 // Current convention for every exercise a plan mentions, read once.
 async function planLoadConventions(
   exercises: PlannedExercise[],
-): Promise<Map<string, LoadConvention>> {
+): Promise<Map<string, FrozenLoadFields>> {
   const ids = Array.from(new Set(exercises.map((row) => row.exerciseId)))
   const rows = await db.exercises.bulkGet(ids)
-  const map = new Map<string, LoadConvention>()
+  const map = new Map<string, FrozenLoadFields>()
   for (const [index, id] of ids.entries()) {
     map.set(id, frozenConventionFor(rows[index]))
   }
@@ -1030,7 +1034,7 @@ export async function applyCoachActionPlan(args: {
               // Frozen now, from the exercise being added — not inherited and
               // not left absent, which would resolve to `unknown` and reject a
               // legitimate zero-load bodyweight or assistance set.
-              loadConvention: frozenConventionFor(exercise),
+              ...frozenConventionFor(exercise),
             })
             const updated = await db.workoutSessions.update(session.id, {
               exerciseSnapshot: denseSnapshot(snapshot),
@@ -1086,13 +1090,14 @@ export async function applyCoachActionPlan(args: {
               // Nothing was performed, so this row now describes the NEW
               // exercise entirely: its measurement and its rep bounds must come
               // from the replacement, never be inherited from the original.
+              const replaced: SessionExerciseSnapshot = {
+                ...source,
+                exerciseId: action.toExerciseId,
+                targetSets: action.targetSets,
+              }
+              delete replaced.dumbbellCount
               snapshot[sourceIndex] = withCoachRepTarget(
-                {
-                  ...source,
-                  exerciseId: action.toExerciseId,
-                  targetSets: action.targetSets,
-                  loadConvention: frozenConventionFor(toExercise),
-                },
+                { ...replaced, ...frozenConventionFor(toExercise) },
                 action.repRange,
               )
               doneIds = doneIds.filter(
@@ -1110,7 +1115,7 @@ export async function applyCoachActionPlan(args: {
                 targetSets: action.targetSets,
                 targetRepRange: action.repRange,
                 ...(swapBounds !== undefined ? { repBounds: swapBounds } : {}),
-                loadConvention: frozenConventionFor(toExercise),
+                ...frozenConventionFor(toExercise),
               })
               doneIds = doneIds.filter((id) => id !== action.toExerciseId)
               if (!doneIds.includes(action.fromExerciseId)) {

@@ -230,6 +230,80 @@ describe('buildWorkoutSummary — same-template comparison', () => {
     expect(summary.exercises.find(row => row.exerciseId === 'curl')?.last.kind).toBe('different_unit')
   })
 
+  it('counts dumbbell sets with a recorded count and compares two workouts that both have dumbbell work', () => {
+    const snapshot = [
+      snap('bench', 1, { loadConvention: 'total' }),
+      snap('curl', 1, { loadConvention: 'per_dumbbell', dumbbellCount: 2 }),
+      snap('tri', 1, { loadConvention: 'per_dumbbell', dumbbellCount: 1 }),
+    ]
+    const prev = session('prev', MON, 40, { sessionTemplateId: 't', exerciseSnapshot: snapshot })
+    const today = session('today', WED, 40, { sessionTemplateId: 't', exerciseSnapshot: snapshot })
+    const workout = (s: WorkoutSession, curlLbs: number) => [
+      set(s, 'bench', 100, 10),
+      // Counted through the plan row.
+      set(s, 'curl', curlLbs, 10, { convention: 'per_dumbbell' }),
+      // Counted through the set's own frozen count.
+      { ...set(s, 'tri', 50, 10, { convention: 'per_dumbbell' }), dumbbellCount: 1 as const },
+    ]
+    const summary = build(today, workout(today, 25), {
+      sessions: [prev],
+      sets: workout(prev, 20),
+    })
+    expect(summary.facts.volume).toEqual({
+      tonnage: 100 * 10 + 25 * 2 * 10 + 50 * 1 * 10,
+      countedSets: 3,
+      excludedSets: 0,
+      assumedUnitSets: 0,
+    })
+    expect(summary.comparison?.volumeDelta).toBe((25 - 20) * 2 * 10)
+  })
+
+  it('still excludes per-dumbbell sets with no count, and compares when both workouts left them out', () => {
+    const snapshot = [
+      snap('bench', 1, { loadConvention: 'total' }),
+      snap('curl', 1, { loadConvention: 'per_dumbbell' }),
+    ]
+    const prev = session('prev', MON, 40, { sessionTemplateId: 't', exerciseSnapshot: snapshot })
+    const today = session('today', WED, 40, { sessionTemplateId: 't', exerciseSnapshot: snapshot })
+    const workout = (s: WorkoutSession, benchReps: number) => [
+      set(s, 'bench', 100, benchReps),
+      set(s, 'curl', 20, 10, { convention: 'per_dumbbell' }),
+    ]
+    const summary = build(today, workout(today, 11), {
+      sessions: [prev],
+      sets: workout(prev, 10),
+    })
+    expect(summary.facts.volume).toEqual({
+      tonnage: 1100, countedSets: 1, excludedSets: 1, assumedUnitSets: 0,
+    })
+    expect(summary.comparison?.volumeDelta).toBe(100)
+  })
+
+  it('withholds the volume change when a dumbbell lift is counted in one workout and not the other', () => {
+    const prev = session('prev', MON, 40, {
+      sessionTemplateId: 't',
+      exerciseSnapshot: [snap('bench', 1), snap('curl', 1, { loadConvention: 'per_dumbbell' })],
+    })
+    const today = session('today', WED, 40, {
+      sessionTemplateId: 't',
+      exerciseSnapshot: [
+        snap('bench', 1),
+        snap('curl', 1, { loadConvention: 'per_dumbbell', dumbbellCount: 2 }),
+      ],
+    })
+    const summary = build(
+      today,
+      [set(today, 'bench', 100, 10), set(today, 'curl', 20, 10, { convention: 'per_dumbbell' })],
+      {
+        sessions: [prev],
+        sets: [set(prev, 'bench', 100, 10), set(prev, 'curl', 20, 10, { convention: 'per_dumbbell' })],
+      },
+    )
+    expect(summary.facts.volume.tonnage).toBe(1000 + 400)
+    // Last time the curls were left out of the total, so a +400 would be bookkeeping.
+    expect(summary.comparison?.volumeDelta).toBeNull()
+  })
+
   it('labels assumed pounds and withholds a change against a differently recorded total', () => {
     const prev = session('prev', MON, 40, { sessionTemplateId: 't' })
     const today = session('today', WED, 40, { sessionTemplateId: 't' })

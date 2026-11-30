@@ -1,5 +1,6 @@
 import {
   LOAD_CONVENTIONS,
+  type DumbbellCount,
   type Exercise,
   type LoadConvention,
   type LoggedSet,
@@ -14,6 +15,23 @@ export function isLoadConvention(value: unknown): value is LoadConvention {
     typeof value === 'string' &&
     (LOAD_CONVENTIONS as readonly string[]).includes(value)
   )
+}
+
+export function isDumbbellCount(value: unknown): value is DumbbellCount {
+  return value === 1 || value === 2
+}
+
+// The one rule every reader of stored or imported rows applies to the
+// optional dumbbell count, shared by backup import and mirrored by the cloud
+// validator in functions/api/cloud: absent is fine (older data never recorded
+// it); when present it must be 1 or 2, and only beside the row's OWN
+// `per_dumbbell` convention.
+export function dumbbellCountFieldIsValid(row: {
+  loadConvention?: unknown
+  dumbbellCount?: unknown
+}): boolean {
+  if (row.dumbbellCount === undefined) return true
+  return isDumbbellCount(row.dumbbellCount) && row.loadConvention === 'per_dumbbell'
 }
 
 export function isSetKind(value: unknown): value is SetKind {
@@ -54,8 +72,9 @@ const SEMANTICS: Record<
     higherIsHarder: true,
     unitLabel: 'lb total',
   },
-  // Comparable against itself, but the implement count is not recorded, so it
-  // must never be added into a cross-exercise tonnage total.
+  // Comparable against itself, but the number alone is one dumbbell, not
+  // tonnage. Volume counts it only through a recorded dumbbell count (see
+  // setVolumeForLoad); without one it is never added into a tonnage total.
   per_dumbbell: {
     supportsTonnage: false,
     supportsOneRepMax: true,
@@ -101,6 +120,35 @@ export function exerciseLoadConvention(
   return isLoadConvention(value) ? value : 'unknown'
 }
 
+// The dumbbell count to freeze alongside `exerciseLoadConvention`, at write
+// time only. Present only when the exercise is recorded per dumbbell and holds
+// a valid count; a count left over beside any other unit means nothing.
+export function exerciseDumbbellCount(
+  exercise: Pick<Exercise, 'measurement'> | undefined,
+): DumbbellCount | undefined {
+  if (exerciseLoadConvention(exercise) !== 'per_dumbbell') return undefined
+  const value = exercise?.measurement?.dumbbellCount
+  return isDumbbellCount(value) ? value : undefined
+}
+
+// The fields a row written NOW freezes from the exercise: always the
+// convention (an explicit `unknown` included), and the dumbbell count when
+// there is one. Spread into a plan row or a logged set.
+export interface FrozenLoadFields {
+  loadConvention: LoadConvention
+  dumbbellCount?: DumbbellCount
+}
+
+export function exerciseFrozenLoadFields(
+  exercise: Pick<Exercise, 'measurement'> | undefined,
+): FrozenLoadFields {
+  const loadConvention = exerciseLoadConvention(exercise)
+  const dumbbellCount = exerciseDumbbellCount(exercise)
+  return dumbbellCount !== undefined
+    ? { loadConvention, dumbbellCount }
+    : { loadConvention }
+}
+
 // How to READ a row that already exists.
 //
 // Deliberately has no access to the exercise: the current Exercise.measurement
@@ -117,6 +165,29 @@ export function resolveSetLoadConvention(
     return snapshot.loadConvention
   }
   return 'unknown'
+}
+
+// The dumbbell count a plan row froze, only when the row itself is per
+// dumbbell. Like the convention, it is read from the row and never from the
+// exercise as it is configured today.
+export function resolveSnapshotDumbbellCount(
+  snapshot: Pick<SessionExerciseSnapshot, 'loadConvention' | 'dumbbellCount'> | undefined,
+): DumbbellCount | undefined {
+  if (resolveSnapshotLoadConvention(snapshot) !== 'per_dumbbell') return undefined
+  return isDumbbellCount(snapshot?.dumbbellCount) ? snapshot.dumbbellCount : undefined
+}
+
+// How many dumbbells a logged number stands for, or undefined when it was
+// never recorded. Only a set that reads as `per_dumbbell` has one: its own
+// valid count, else its session plan row's (when that row is per dumbbell
+// too), else none. Never consults the exercise, for the reason above.
+export function resolveSetDumbbellCount(
+  set: Pick<LoggedSet, 'loadConvention' | 'dumbbellCount'>,
+  snapshot?: Pick<SessionExerciseSnapshot, 'loadConvention' | 'dumbbellCount'>,
+): DumbbellCount | undefined {
+  if (resolveSetLoadConvention(set, snapshot) !== 'per_dumbbell') return undefined
+  if (isDumbbellCount(set.dumbbellCount)) return set.dumbbellCount
+  return resolveSnapshotDumbbellCount(snapshot)
 }
 
 // The convention a plan row froze, or `unknown` when it predates freezing.

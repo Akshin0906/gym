@@ -549,6 +549,22 @@ function assertLoadConvention(value: unknown, field: string): void {
   }
 }
 
+// The optional dumbbell count beside a row's load convention. Absent is fine
+// (older payloads never recorded it); when present it must be 1 or 2 and the
+// SAME row's loadConvention must be per_dumbbell. Mirrors
+// dumbbellCountFieldIsValid in src/lib/measurement.ts, which backup import
+// applies; the two must agree or every snapshot upload fails.
+function assertDumbbellCount(row: Record<string, unknown>, field: string): void {
+  const value = row.dumbbellCount
+  if (value === undefined) return
+  if (value !== 1 && value !== 2) {
+    throw new Error(`${field}.dumbbellCount must be 1 or 2`)
+  }
+  if (row.loadConvention !== 'per_dumbbell') {
+    throw new Error(`${field}.dumbbellCount requires loadConvention per_dumbbell`)
+  }
+}
+
 function assertRepBounds(value: unknown, field: string): void {
   // Absent means "legacy row"; explicit null means "no machine-readable
   // target". Both are valid, and neither is the same as a malformed object.
@@ -601,15 +617,19 @@ function assertMeasurementMetadata(data: Record<string, unknown>): void {
       throw new Error(`exercises[${index}].measurement must be an object`)
     }
     const keys = Object.keys(row.measurement)
-    if (keys.length !== 1 || keys[0] !== 'loadConvention') {
+    if (
+      !keys.includes('loadConvention') ||
+      !keys.every((key) => key === 'loadConvention' || key === 'dumbbellCount')
+    ) {
       throw new Error(
-        `exercises[${index}].measurement must contain only loadConvention`,
+        `exercises[${index}].measurement must contain only loadConvention and an optional dumbbellCount`,
       )
     }
     assertLoadConvention(
       row.measurement.loadConvention,
       `exercises[${index}].measurement.loadConvention`,
     )
+    assertDumbbellCount(row.measurement, `exercises[${index}].measurement`)
   }
 
   const templateExercises = data.templateExercises as unknown[]
@@ -633,6 +653,7 @@ function assertMeasurementMetadata(data: Record<string, unknown>): void {
         assertRepBounds(item.repBounds, `${field}.repBounds`)
         assertWarmupSets(item.warmupSets, `${field}.warmupSets`)
         assertLoadConvention(item.loadConvention, `${field}.loadConvention`)
+        assertDumbbellCount(item, field)
       }
     }
     if (row.unfinishedWork !== undefined && row.unfinishedWork !== null) {
@@ -672,6 +693,7 @@ function assertMeasurementMetadata(data: Record<string, unknown>): void {
       throw new Error(`loggedSets[${index}].setKind must be working or warmup`)
     }
     assertLoadConvention(row.loadConvention, `loggedSets[${index}].loadConvention`)
+    assertDumbbellCount(row, `loggedSets[${index}]`)
     // Load values are checked against the row's own convention. A payload from
     // before conventions existed resolves to `unknown` and keeps the original
     // "greater than zero" rule, so legacy compatibility is unchanged.

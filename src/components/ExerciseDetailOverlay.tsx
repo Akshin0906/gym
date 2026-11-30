@@ -29,6 +29,7 @@ import {
   LOAD_CONVENTION_SHORT_LABELS,
   commonLoadConvention,
   loadSemantics,
+  resolveSetDumbbellCount,
   resolveSetLoadConvention,
   setKindOf,
 } from '../lib/measurement'
@@ -172,6 +173,7 @@ export function ExerciseDetailOverlay({
       s.weightLbs,
       s.reps,
       resolveSetLoadConvention(s),
+      resolveSetDumbbellCount(s),
     )
     totalVol = v === null ? null : totalVol + v
   }
@@ -269,7 +271,9 @@ export function ExerciseDetailOverlay({
                       <p className="text-[11px] text-[var(--color-fg-faint)] mt-0.5">
                         {lastConvention === null
                           ? 'Sets recorded in different units, so they are not summed.'
-                          : 'This load is not a weight lifted, so tonnage is not shown.'}
+                          : lastConvention === 'per_dumbbell'
+                            ? 'The number of dumbbells was not recorded, so tonnage is not shown.'
+                            : 'This load is not a weight lifted, so tonnage is not shown.'}
                       </p>
                     )}
                   </div>
