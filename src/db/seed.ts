@@ -1,5 +1,6 @@
 import { db } from './schema'
 import { normalizedExerciseName } from '../lib/exerciseName'
+import { stockLoadConvention } from './stockLoadConventions'
 import type { Exercise } from './types'
 
 // Secondary muscles list the muscles a lift meaningfully trains beyond its
@@ -114,18 +115,28 @@ export const SEED_EXERCISES: Omit<Exercise, 'id' | 'createdAt'>[] = [
   { name: 'Dumbbell Shrug', primaryMuscle: 'traps', secondaryMuscles: [], notes: '', defaultRestSeconds: 75, isCustom: false, hiddenFromLibrary: false },
 ]
 
+// A fresh library starts with the unit each stock exercise is logged in, where
+// the name settles it (see stockLoadConventions.ts), so its first sets are
+// recorded with a unit rather than as `unknown`.
+export function seedExerciseRows(now: number): Exercise[] {
+  return SEED_EXERCISES.map((e) => {
+    const convention = stockLoadConvention(e.name)
+    return {
+      ...e,
+      ...(convention !== undefined
+        ? { measurement: { loadConvention: convention } }
+        : {}),
+      id: crypto.randomUUID(),
+      createdAt: now,
+      normalizedName: normalizedExerciseName(e.name),
+    }
+  })
+}
+
 export async function seedIfEmpty(): Promise<void> {
   await db.transaction('rw', db.exercises, async () => {
     const count = await db.exercises.count()
     if (count > 0) return
-    const now = Date.now()
-    await db.exercises.bulkAdd(
-      SEED_EXERCISES.map((e) => ({
-        ...e,
-        id: crypto.randomUUID(),
-        createdAt: now,
-        normalizedName: normalizedExerciseName(e.name),
-      })),
-    )
+    await db.exercises.bulkAdd(seedExerciseRows(Date.now()))
   })
 }

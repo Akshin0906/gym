@@ -13,7 +13,13 @@ import { unfinishedWorkValidationIssue } from '../../lib/unfinishedWork'
 import { weightValidationIssue } from './sessions'
 import { AI_MEMORY_SETTINGS_ID } from './aiMemory'
 import {
+  hasStockLoadLabelChanges,
+  stockLoadConvention,
+  withStockLoadLabels,
+} from '../stockLoadConventions'
+import {
   announceDatasetReplaced,
+  bumpLocalRevisionInTransaction,
   fenceMatches,
   markDatasetReplacedInTransaction,
   readLocalSyncStateInTransaction,
@@ -903,8 +909,16 @@ export async function readLocalRestoreInfo() {
         db.programs.count(),
         db.aiNotes.count(),
         db.recommendations.count(),
+        // A stock exercise carrying the unit it ships with is not something
+        // the user set up; any other recorded unit is.
         db.exercises
-          .filter((row) => row.isCustom || row.hiddenFromLibrary || !!row.measurement)
+          .filter(
+            (row) =>
+              row.isCustom ||
+              row.hiddenFromLibrary ||
+              (!!row.measurement &&
+                row.measurement.loadConvention !== stockLoadConvention(row.name)),
+          )
           .first(),
         db.aiMemorySettings.get(AI_MEMORY_SETTINGS_ID),
         db.chatActionReceipts.toArray(),
@@ -954,7 +968,23 @@ export async function restoreSnapshotPayload(
 }
 
 async function replaceDataset(payload: ExportPayload, cloud?: CloudRestoreTarget) {
-  const importedExercises = withUniqueNormalizedNames(payload.data.exercises)
+  // The same stock-unit labelling the version-9 upgrade applied, so a backup
+  // or mirror written before it cannot bring unlabelled stock history back.
+  // Applied after the names are made unique, as the upgrade runs after the
+  // version-7 rename, so only the row that keeps the stock name qualifies.
+  const labelled = withStockLoadLabels({
+    exercises: withUniqueNormalizedNames(payload.data.exercises),
+    sessions: payload.data.workoutSessions,
+    sets: payload.data.loggedSets,
+  })
+  const importedExercises = labelled.exercises
+  // A cloud restore normally leaves the device in step with the mirror. When
+  // labelling rewrote part of the restored copy, the device now holds data the
+  // mirror does not, so that difference is recorded as one more local
+  // revision and uploaded like any other edit. A file import is always left
+  // pending already.
+  const relabelledCloudCopy =
+    cloud !== undefined && hasStockLoadLabelChanges(labelled.changes)
   await db.transaction('rw', db.tables, async () => {
     const previousSync = await readLocalSyncStateInTransaction()
     if (
@@ -976,12 +1006,13 @@ async function replaceDataset(payload: ExportPayload, cloud?: CloudRestoreTarget
     }
     await Promise.all(db.tables.map((t) => t.clear()))
     await markDatasetReplacedInTransaction(previousSync, cloud?.cloudUpdatedAt)
+    if (relabelledCloudCopy) await bumpLocalRevisionInTransaction()
     await db.exercises.bulkAdd(importedExercises)
     await db.programs.bulkAdd(payload.data.programs)
     await db.sessionTemplates.bulkAdd(payload.data.sessionTemplates)
     await db.templateExercises.bulkAdd(payload.data.templateExercises)
-    await db.workoutSessions.bulkAdd(payload.data.workoutSessions)
-    await db.loggedSets.bulkAdd(payload.data.loggedSets)
+    await db.workoutSessions.bulkAdd(labelled.sessions)
+    await db.loggedSets.bulkAdd(labelled.sets)
     await db.recommendations.bulkAdd(payload.data.recommendations)
     await db.dailyBriefings.bulkAdd(payload.data.dailyBriefings)
     await db.aiMemorySettings.bulkAdd(payload.data.aiMemorySettings)
@@ -989,7 +1020,7 @@ async function replaceDataset(payload: ExportPayload, cloud?: CloudRestoreTarget
     await db.aiMemorySummaries.bulkAdd(payload.data.aiMemorySummaries)
     await db.chatActionReceipts.bulkAdd(receipts)
   })
-  announceDatasetReplaced(cloud ? 'sync' : 'mutation')
+  announceDatasetReplaced(cloud && !relabelledCloudCopy ? 'sync' : 'mutation')
   const renamedExerciseCount = importedExercises.filter(
     (row, index) => row.name !== payload.data.exercises[index].name,
   ).length

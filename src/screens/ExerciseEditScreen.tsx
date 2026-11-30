@@ -258,7 +258,7 @@ export function ExerciseEditScreen() {
               ))}
             </select>
             <span className="block text-xs text-[var(--color-fg-faint)] mt-1.5">
-              Leave this alone unless the number is not simply total pounds.
+              Pick what the number you log means for this exercise.
               Sets already logged keep the meaning they were recorded with, so
               changing this never rewrites old charts.
             </span>

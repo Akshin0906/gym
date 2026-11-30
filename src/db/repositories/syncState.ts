@@ -1,44 +1,17 @@
 import Dexie, { type Table, type Transaction } from 'dexie'
 import { db } from '../schema'
+import {
+  advancedLocalSyncState,
+  EMPTY_LOCAL_SYNC_STATE,
+  LOCAL_SYNC_STATE_ID,
+  localSyncStateWithDefaults,
+} from '../localSyncRevision'
 import type { LocalSyncState, SyncFence } from '../types'
 
-export const LOCAL_SYNC_STATE_ID = 'local'
+export { LOCAL_SYNC_STATE_ID }
 
-const EMPTY_STATE: LocalSyncState = {
-  id: LOCAL_SYNC_STATE_ID,
-  localRevision: 0,
-  syncedRevision: 0,
-  pendingSince: null,
-  lastMutationAt: null,
-  lastSyncedAt: null,
-  lastSyncedCloudUpdatedAt: null,
-  lastSyncError: null,
-  failedAttempts: 0,
-  datasetEpoch: 0,
-  authEpoch: 0,
-  nextAutoAttemptAt: null,
-}
-
-// Old rows have no independent record of pending edits. After an auth reset
-// their zero watermark is ambiguous. Only infer edits from a known revision
-// gap within a session or from a device that has never reset its watermark.
-function withDefaults(row: LocalSyncState | undefined): LocalSyncState {
-  if (!row) return EMPTY_STATE
-  let pendingSince = row.pendingSince
-  if (pendingSince === undefined) {
-    const hasWatermark = row.syncedRevision > 0 || row.lastSyncedAt != null
-    if (row.localRevision <= row.syncedRevision) pendingSince = null
-    else if (hasWatermark || !row.authEpoch) pendingSince = row.lastMutationAt ?? undefined
-  }
-  return {
-    ...EMPTY_STATE,
-    ...row,
-    pendingSince,
-    datasetEpoch: row.datasetEpoch ?? 0,
-    authEpoch: row.authEpoch ?? 0,
-    nextAutoAttemptAt: row.nextAutoAttemptAt ?? null,
-  }
-}
+const EMPTY_STATE = EMPTY_LOCAL_SYNC_STATE
+const withDefaults = localSyncStateWithDefaults
 
 const CHANGED_EVENT = 'workout-tracker:localSyncStateChanged'
 
@@ -111,17 +84,10 @@ export function fenceMatches(state: LocalSyncState, fence: SyncFence): boolean {
 export async function bumpLocalRevisionInTransaction(
   now = Date.now(),
 ): Promise<number> {
-  const current = withDefaults(await db.syncState.get(LOCAL_SYNC_STATE_ID))
-  const next: LocalSyncState = {
-    ...current,
-    id: LOCAL_SYNC_STATE_ID,
-    localRevision: current.localRevision + 1,
-    lastMutationAt: now,
-    pendingSince: current.pendingSince ?? now,
-    // New work is immediately eligible: backoff exists to stop a failing
-    // upload from spinning, not to delay a fresh edit.
-    nextAutoAttemptAt: null,
-  }
+  const next = advancedLocalSyncState(
+    await db.syncState.get(LOCAL_SYNC_STATE_ID),
+    now,
+  )
   await db.syncState.put(next)
   return next.localRevision
 }

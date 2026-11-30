@@ -1,5 +1,15 @@
 import Dexie, { type Table } from 'dexie'
 import { normalizedExerciseName } from '../lib/exerciseName'
+import {
+  advancedLocalSyncState,
+  LOCAL_SYNC_STATE_ID,
+  mayRecordUnpromptedLocalChange,
+} from './localSyncRevision'
+import {
+  hasStockLoadLabelChanges,
+  stockLoadConventionToAssign,
+  stockLoadLabelChanges,
+} from './stockLoadConventions'
 import type {
   Exercise,
   MuscleGroup,
@@ -108,6 +118,61 @@ export class WorkoutDB extends Dexie {
           const corrected = correctedStockExercise(row)
           if (corrected !== null) await table.put(corrected)
         }
+      }
+    })
+
+    // Give the untouched stock exercises their unit and relabel the history
+    // logged against them with no unit recorded. The rule — which rows qualify,
+    // and that a set is relabelled only while it reads as `unknown` — lives in
+    // `stockLoadLabelChanges`, shared with backup and cloud restore. This body
+    // only reads the rows it needs and writes back the rows the rule returns.
+    //
+    // Sets are read through the `exerciseId` index for the labelled exercises
+    // only. Sessions are read once in full: snapshot rows are an unindexed
+    // array, and a planned-but-unlogged row still has to be relabelled.
+    //
+    // The device's sync row is advanced in this same transaction when, and
+    // only when, something was rewritten, exactly as `mutateLocalData` would
+    // for an ordinary edit — but only on a device that already uploads (see
+    // `mayRecordUnpromptedLocalChange`). The upgrade transaction spans every
+    // store, and `syncState` has existed since version 6, so it is reached
+    // through `tx`; the global `db` must not be touched here because it is
+    // still opening.
+    this.version(9).upgrade(async (tx) => {
+      const exercises = tx.table<Exercise, string>('exercises')
+      const exerciseRows = await exercises.toArray()
+      const labelledIds = exerciseRows
+        .filter((row) => stockLoadConventionToAssign(row) !== null)
+        .map((row) => row.id)
+      if (labelledIds.length === 0) return
+      const loggedSets = tx.table<LoggedSet, string>('loggedSets')
+      const workoutSessions = tx.table<WorkoutSession, string>('workoutSessions')
+      const sessionRows = await workoutSessions.toArray()
+      const setRows = await loggedSets
+        .where('exerciseId')
+        .anyOf(labelledIds)
+        .toArray()
+      let changes: ReturnType<typeof stockLoadLabelChanges>
+      try {
+        changes = stockLoadLabelChanges({
+          exercises: exerciseRows,
+          sessions: sessionRows,
+          sets: setRows,
+        })
+      } catch {
+        // The rule skips malformed rows rather than throwing. Should some
+        // shape still slip past it, leave the data unlabelled: a throw here
+        // would leave the database unable to open.
+        return
+      }
+      if (!hasStockLoadLabelChanges(changes)) return
+      await exercises.bulkPut(changes.exercises)
+      await workoutSessions.bulkPut(changes.sessions)
+      await loggedSets.bulkPut(changes.sets)
+      const syncState = tx.table<LocalSyncState, string>('syncState')
+      const current = await syncState.get(LOCAL_SYNC_STATE_ID)
+      if (mayRecordUnpromptedLocalChange(current)) {
+        await syncState.put(advancedLocalSyncState(current, Date.now()))
       }
     })
 
