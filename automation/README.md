@@ -346,8 +346,11 @@ and old logs/run artifacts are pruned automatically.
 
 The audited bundled system skills are disabled individually by path, and the
 accepted bundle directory names are exact rather than open-ended. They are not
-copied from the personal Codex home. If a later Codex build changes that bundle,
-the run fails closed until the automation is reviewed. Tool-bearing feature
+copied from the personal Codex home. Both the original six-skill bundle and the
+five-skill bundle shipped by Codex CLI 0.165 (without `plugin-creator`) are
+accepted; arbitrary subsets and unknown additions still fail closed. If a later
+Codex build changes that bundle, the run fails closed until the automation is
+reviewed. Tool-bearing feature
 paths—including image generation, skill search/install, app/browser/computer
 access, shell/unified execution, workspace dependencies, hooks, goals,
 subagents, and memories—are also explicitly disabled. The JSONL audit remains
@@ -401,7 +404,11 @@ WORKOUT_CODEX_REASONING_EFFORT=high \
 ```
 
 The runner discovers the CLI from `WORKOUT_CODEX_BIN`, the current ChatGPT app,
-the legacy Codex app, then `PATH`. This prevents another app-rename failure.
+the legacy Codex app, then `PATH`. In each app it supports the nested
+`Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` executable, its
+`codex-cli/bin/codex` launcher, and the older `Contents/Resources/codex` location.
+These explicit candidates also work under launchd's minimal `PATH` after a
+desktop app packaging change.
 
 ## Effort targets: a deliberate non-change
 

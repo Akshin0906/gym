@@ -308,6 +308,14 @@ CODEX_SYSTEM_SKILL_DIRS = frozenset(
     }
 )
 
+# The disabled-path list above remains the superset across audited CLI releases.
+# CLI 0.165 removed plugin-creator from its generated bundle; accept that exact
+# layout as well as the older six-skill bundle, never arbitrary subsets.
+CODEX_AUDITED_SYSTEM_SKILL_BUNDLES = (
+    CODEX_SYSTEM_SKILL_DIRS,
+    CODEX_SYSTEM_SKILL_DIRS - {"plugin-creator"},
+)
+
 CODEX_CODE_MODE_HOST_DISABLED_DIAGNOSTIC = (
     "Code Mode is unavailable because code-mode host is disabled. Code mode will "
     "fail closed; enable `features.code_mode_host` and install "
@@ -572,12 +580,18 @@ def resolve_codex_binary(override: str | None = None) -> Path:
     candidates: list[Path] = []
     if override:
         candidates.append(Path(override).expanduser())
-    candidates.extend(
-        [
-            Path("/Applications/ChatGPT.app/Contents/Resources/codex"),
-            Path("/Applications/Codex.app/Contents/Resources/codex"),
-        ]
-    )
+    for app_name in ("ChatGPT.app", "Codex.app"):
+        resources = Path("/Applications") / app_name / "Contents/Resources"
+        # New desktop releases package the CLI as a nested signed app instead
+        # of a binary directly under Resources. launchd has a minimal PATH,
+        # so an interactive shell finding the CLI does not repair scheduling.
+        candidates.extend(
+            [
+                resources / "codex-cli/CodexCLI.app/Contents/MacOS/codex",
+                resources / "codex-cli/bin/codex",
+                resources / "codex",
+            ]
+        )
     found = shutil.which("codex")
     if found:
         candidates.append(Path(found))
@@ -627,7 +641,10 @@ def validate_codex_system_skills(path: Path) -> None:
         raise ConfigError("Dedicated Codex system skills marker is invalid")
 
     skill_entries = [entry for entry in system.iterdir() if entry.name != marker.name]
-    if {entry.name for entry in skill_entries} != CODEX_SYSTEM_SKILL_DIRS:
+    if (
+        frozenset(entry.name for entry in skill_entries)
+        not in CODEX_AUDITED_SYSTEM_SKILL_BUNDLES
+    ):
         raise ConfigError("Dedicated Codex system skills do not match the audited bundle")
     for entry in skill_entries:
         if entry.is_symlink() or not entry.is_dir():

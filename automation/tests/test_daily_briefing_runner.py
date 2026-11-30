@@ -68,7 +68,9 @@ def create_codex_home(path: Path) -> None:
     auth.chmod(0o600)
 
 
-def create_codex_runtime_state(path: Path) -> None:
+def create_codex_runtime_state(
+    path: Path, *, skill_names: frozenset[str] | None = None
+) -> None:
     (path / "installation_id").write_text("test-installation\n", encoding="utf-8")
     (path / "models_cache.json").write_text("{}\n", encoding="utf-8")
     (path / ".sandbox_migration").write_text("3\n", encoding="utf-8")
@@ -83,7 +85,7 @@ def create_codex_runtime_state(path: Path) -> None:
     (system / ".codex-system-skills.marker").write_text(
         "6fac8acc0c6abb7b\n", encoding="utf-8"
     )
-    for name in runner.CODEX_SYSTEM_SKILL_DIRS:
+    for name in runner.CODEX_SYSTEM_SKILL_DIRS if skill_names is None else skill_names:
         skill = system / name
         skill.mkdir()
         (skill / "SKILL.md").write_text("bundled system skill\n", encoding="utf-8")
@@ -344,6 +346,34 @@ class EnvTests(unittest.TestCase):
             self.assertEqual(first["CODEX_HOME"], str(codex_home.resolve()))
             self.assertEqual(second, first)
 
+    def test_codex_home_accepts_both_audited_system_skill_bundles(self) -> None:
+        for names in runner.CODEX_AUDITED_SYSTEM_SKILL_BUNDLES:
+            with self.subTest(skills=sorted(names)), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                codex_home = root / "codex-home"
+                create_codex_home(codex_home)
+                create_codex_runtime_state(codex_home, skill_names=names)
+                config = test_config(root, codex_home=codex_home)
+
+                self.assertEqual(
+                    runner.clean_codex_env(config)["CODEX_HOME"],
+                    str(codex_home.resolve()),
+                )
+
+    def test_codex_home_rejects_unexpected_system_skill_removals(self) -> None:
+        for bundle in runner.CODEX_AUDITED_SYSTEM_SKILL_BUNDLES:
+            for removed in bundle:
+                names = bundle - {removed}
+                if names in runner.CODEX_AUDITED_SYSTEM_SKILL_BUNDLES:
+                    continue
+                with self.subTest(skills=sorted(names)), tempfile.TemporaryDirectory() as temp:
+                    codex_home = Path(temp) / "codex-home"
+                    create_codex_home(codex_home)
+                    create_codex_runtime_state(codex_home, skill_names=names)
+
+                    with self.assertRaisesRegex(runner.ConfigError, "audited bundle"):
+                        runner.validate_codex_home(codex_home)
+
     def test_codex_home_accepts_only_exact_queue_database_names(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -375,7 +405,10 @@ class EnvTests(unittest.TestCase):
                 stdout_path: Path,
                 **_kwargs: object,
             ) -> int:
-                create_codex_runtime_state(codex_home)
+                create_codex_runtime_state(
+                    codex_home,
+                    skill_names=runner.CODEX_SYSTEM_SKILL_DIRS - {"plugin-creator"},
+                )
                 events = [
                     {"type": "thread.started", "thread_id": "thread"},
                     {
@@ -438,16 +471,17 @@ class EnvTests(unittest.TestCase):
                 runner.clean_codex_env(config)
 
     def test_codex_home_rejects_an_unknown_system_skill(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            codex_home = root / "codex-home"
-            create_codex_home(codex_home)
-            create_codex_runtime_state(codex_home)
-            (codex_home / "skills" / ".system" / "unexpected-skill").mkdir()
-            config = test_config(root, codex_home=codex_home)
+        for names in runner.CODEX_AUDITED_SYSTEM_SKILL_BUNDLES:
+            with self.subTest(skills=sorted(names)), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                codex_home = root / "codex-home"
+                create_codex_home(codex_home)
+                create_codex_runtime_state(codex_home, skill_names=names)
+                (codex_home / "skills" / ".system" / "unexpected-skill").mkdir()
+                config = test_config(root, codex_home=codex_home)
 
-            with self.assertRaisesRegex(runner.ConfigError, "audited bundle"):
-                runner.clean_codex_env(config)
+                with self.assertRaisesRegex(runner.ConfigError, "audited bundle"):
+                    runner.clean_codex_env(config)
 
     def test_codex_command_explicitly_disables_all_tool_surfaces(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -492,6 +526,78 @@ class EnvTests(unittest.TestCase):
             binary.write_text("#!/bin/sh\n", encoding="utf-8")
             binary.chmod(0o700)
             self.assertEqual(runner.resolve_codex_binary(str(binary)), binary)
+
+    def test_binary_discovery_supports_desktop_bundle_layouts_without_path(self) -> None:
+        for app_name in ("ChatGPT.app", "Codex.app"):
+            for relative_path in (
+                "codex-cli/CodexCLI.app/Contents/MacOS/codex",
+                "codex-cli/bin/codex",
+                "codex",
+            ):
+                expected = (
+                    Path("/Applications") / app_name / "Contents/Resources" / relative_path
+                )
+                with (
+                    self.subTest(app=app_name, layout=relative_path),
+                    mock.patch.object(
+                        Path, "is_file", autospec=True,
+                        side_effect=lambda path: path == expected,
+                    ),
+                    mock.patch.object(
+                        runner.os, "access",
+                        side_effect=lambda path, mode: path == expected and mode == os.X_OK,
+                    ),
+                    mock.patch.object(runner.shutil, "which", return_value=None),
+                ):
+                    self.assertEqual(runner.resolve_codex_binary(), expected)
+
+    def test_binary_discovery_prefers_nested_app_over_wrapper_and_path(self) -> None:
+        native = Path(
+            "/Applications/ChatGPT.app/Contents/Resources/"
+            "codex-cli/CodexCLI.app/Contents/MacOS/codex"
+        )
+        with (
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(runner.os, "access", return_value=True),
+            mock.patch.object(runner.shutil, "which", return_value="/usr/local/bin/codex"),
+        ):
+            self.assertEqual(runner.resolve_codex_binary(), native)
+
+    def test_binary_discovery_retains_path_fallback(self) -> None:
+        expected = Path("/opt/homebrew/bin/codex")
+        with (
+            mock.patch.object(
+                Path, "is_file", autospec=True,
+                side_effect=lambda path: path == expected,
+            ),
+            mock.patch.object(runner.os, "access", return_value=True),
+            mock.patch.object(runner.shutil, "which", return_value=str(expected)),
+        ):
+            self.assertEqual(runner.resolve_codex_binary(), expected)
+
+    def test_binary_discovery_skips_nonexecutable_bundled_files(self) -> None:
+        expected = Path("/usr/local/bin/codex")
+        with (
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(
+                runner.os, "access", side_effect=lambda path, mode: path == expected,
+            ),
+            mock.patch.object(runner.shutil, "which", return_value=str(expected)),
+        ):
+            self.assertEqual(runner.resolve_codex_binary(), expected)
+
+    def test_binary_discovery_reports_new_and_legacy_paths_when_missing(self) -> None:
+        with (
+            mock.patch.object(Path, "is_file", return_value=False),
+            mock.patch.object(runner.shutil, "which", return_value=None),
+        ):
+            with self.assertRaises(runner.ConfigError) as raised:
+                runner.resolve_codex_binary()
+        message = str(raised.exception)
+        self.assertIn("codex-cli/CodexCLI.app/Contents/MacOS/codex", message)
+        self.assertIn("codex-cli/bin/codex", message)
+        self.assertIn("/Applications/ChatGPT.app/Contents/Resources/codex", message)
+        self.assertIn("/Applications/Codex.app/Contents/Resources/codex", message)
 
 
 class CloudTransportTests(unittest.TestCase):
