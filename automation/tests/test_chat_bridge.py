@@ -5,6 +5,7 @@ import importlib.util
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ import unittest
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Callable, Iterator
 from unittest import mock
 
 
@@ -743,6 +744,162 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("tell the user to refresh the app", prompt)
         self.assertIn("if the `exercise_library` hash is", prompt)
         self.assertIn("return `actionPlan: null`", prompt)
+
+
+def load_daily_runner() -> Any:
+    existing = sys.modules.get("daily_briefing_runner")
+    if existing is not None:
+        return existing
+    path = Path(__file__).resolve().parents[1] / "daily_briefing_runner.py"
+    spec = importlib.util.spec_from_file_location("daily_briefing_runner", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class CodexBinaryDiscoveryTests(unittest.TestCase):
+    NATIVE = Path(
+        "/Applications/ChatGPT.app/Contents/Resources/"
+        "codex-cli/CodexCLI.app/Contents/MacOS/codex"
+    )
+
+    def test_override_wins_over_bundled_and_path_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "codex"
+            binary.write_text("#!/bin/sh\n", encoding="utf-8")
+            binary.chmod(0o700)
+            with mock.patch.object(
+                bridge.shutil, "which", return_value="/usr/local/bin/codex"
+            ):
+                self.assertEqual(
+                    bridge.resolve_codex_binary(str(binary)), binary.resolve()
+                )
+
+    def test_override_wins_even_when_a_bundled_cli_exists(self) -> None:
+        override = Path("/opt/custom/codex")
+        with (
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(bridge.os, "access", return_value=True),
+            mock.patch.object(bridge.shutil, "which", return_value=None),
+        ):
+            self.assertEqual(
+                bridge.resolve_codex_binary(str(override)), override.resolve()
+            )
+
+    def test_supports_nested_launcher_and_legacy_layouts_without_path(self) -> None:
+        for app_name in ("ChatGPT.app", "Codex.app"):
+            for relative_path in (
+                "codex-cli/CodexCLI.app/Contents/MacOS/codex",
+                "codex-cli/bin/codex",
+                "codex",
+            ):
+                expected = (
+                    Path("/Applications") / app_name / "Contents/Resources" / relative_path
+                )
+                with (
+                    self.subTest(app=app_name, layout=relative_path),
+                    mock.patch.object(
+                        Path, "is_file", autospec=True,
+                        side_effect=lambda path, expected=expected: path == expected,
+                    ),
+                    mock.patch.object(
+                        bridge.os, "access",
+                        side_effect=lambda path, mode, expected=expected: (
+                            path == expected and mode == os.X_OK
+                        ),
+                    ),
+                    mock.patch.object(bridge.shutil, "which", return_value=None),
+                ):
+                    self.assertEqual(
+                        bridge.resolve_codex_binary(None), expected.resolve()
+                    )
+
+    def test_prefers_nested_app_over_launcher_legacy_and_path(self) -> None:
+        with (
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(bridge.os, "access", return_value=True),
+            mock.patch.object(bridge.shutil, "which", return_value="/usr/local/bin/codex"),
+        ):
+            self.assertEqual(bridge.resolve_codex_binary(None), self.NATIVE.resolve())
+
+    def test_retains_path_fallback(self) -> None:
+        expected = Path("/opt/homebrew/bin/codex")
+        with (
+            mock.patch.object(
+                Path, "is_file", autospec=True,
+                side_effect=lambda path: path == expected,
+            ),
+            mock.patch.object(bridge.os, "access", return_value=True),
+            mock.patch.object(bridge.shutil, "which", return_value=str(expected)),
+        ):
+            self.assertEqual(bridge.resolve_codex_binary(None), expected.resolve())
+
+    def test_skips_nonexecutable_bundled_files(self) -> None:
+        expected = Path("/usr/local/bin/codex")
+        with (
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(
+                bridge.os, "access", side_effect=lambda path, mode: path == expected,
+            ),
+            mock.patch.object(bridge.shutil, "which", return_value=str(expected)),
+        ):
+            self.assertEqual(bridge.resolve_codex_binary(None), expected.resolve())
+
+    def test_missing_cli_raises_config_error_naming_every_location(self) -> None:
+        with (
+            mock.patch.object(Path, "is_file", return_value=False),
+            mock.patch.object(bridge.shutil, "which", return_value=None),
+        ):
+            with self.assertRaises(bridge.ConfigError) as raised:
+                bridge.resolve_codex_binary(None)
+        message = str(raised.exception)
+        self.assertIn("Cannot find the Codex CLI", message)
+        for app_name in ("ChatGPT.app", "Codex.app"):
+            resources = f"/Applications/{app_name}/Contents/Resources/"
+            self.assertIn(resources + "codex-cli/CodexCLI.app/Contents/MacOS/codex", message)
+            self.assertIn(resources + "codex-cli/bin/codex", message)
+            self.assertIn(resources + "codex,", message + ",")
+
+    def test_candidate_order_matches_the_daily_briefing_runner(self) -> None:
+        # The two releases ship independently, so each keeps its own copy of the
+        # lookup. This is the guard that stops them drifting apart again.
+        runner = load_daily_runner()
+
+        def probe(resolve: Callable[[str | None], Path], error: type[Exception],
+                  override: str | None, which: str | None) -> list[str]:
+            probed: list[str] = []
+
+            def record(path: Path) -> bool:
+                probed.append(str(path))
+                return False
+
+            with (
+                mock.patch.object(Path, "is_file", autospec=True, side_effect=record),
+                mock.patch.object(shutil, "which", return_value=which),
+            ):
+                with self.assertRaises(error):
+                    resolve(override)
+            return probed
+
+        scenarios = [
+            (None, None),
+            (None, "/opt/homebrew/bin/codex"),
+            ("~/bin/codex", "/usr/local/bin/codex"),
+            # PATH resolving to a bundled location must not be probed twice.
+            (None, "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"),
+        ]
+        for override, which in scenarios:
+            with self.subTest(override=override, which=which):
+                chat_order = probe(
+                    bridge.resolve_codex_binary, bridge.ConfigError, override, which
+                )
+                daily_order = probe(
+                    runner.resolve_codex_binary, runner.ConfigError, override, which
+                )
+                self.assertEqual(chat_order, daily_order)
+                self.assertIn(str(self.NATIVE), chat_order)
 
 
 class CloudContractTests(unittest.TestCase):

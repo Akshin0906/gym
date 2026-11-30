@@ -513,6 +513,13 @@ Install or update it independently from the daily briefing:
 ./automation/manage_chat_bridge.sh status
 ```
 
+The bridge finds the CLI the same way as the daily runner, in the same order:
+`WORKOUT_CHAT_CODEX_BIN`, then the ChatGPT app, then the legacy Codex app
+(in each: `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`,
+the `codex-cli/bin/codex` launcher, then the older `Contents/Resources/codex`),
+then `PATH`. The two releases ship separately, so each keeps its own copy of
+the lookup; `test_chat_bridge.py` fails if their candidate orders differ.
+
 The launch agent wraps the bridge in `caffeinate -s`, which prevents system
 sleep while the Mac is connected to AC power. Runtime data lives under
 `~/.workout-tracker-codex-chat`.

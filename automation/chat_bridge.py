@@ -730,22 +730,40 @@ class CloudClient:
 
 
 def resolve_codex_binary(override: str | None) -> Path:
+    # The candidate list and its order deliberately match
+    # daily_briefing_runner.resolve_codex_binary. The two files ship in
+    # separate releases, so the lookup is duplicated rather than shared; a
+    # test in test_chat_bridge.py fails if the two candidate orders diverge.
     candidates: list[Path] = []
     if override:
         candidates.append(Path(override).expanduser())
-    candidates.extend(
-        [
-            Path("/Applications/ChatGPT.app/Contents/Resources/codex"),
-            Path("/Applications/Codex.app/Contents/Resources/codex"),
-        ]
-    )
+    for app_name in ("ChatGPT.app", "Codex.app"):
+        resources = Path("/Applications") / app_name / "Contents/Resources"
+        # New desktop releases package the CLI as a nested signed app instead
+        # of a binary directly under Resources. launchd has a minimal PATH,
+        # so an interactive shell finding the CLI does not repair the agent.
+        candidates.extend(
+            [
+                resources / "codex-cli/CodexCLI.app/Contents/MacOS/codex",
+                resources / "codex-cli/bin/codex",
+                resources / "codex",
+            ]
+        )
     discovered = shutil.which("codex")
     if discovered:
         candidates.append(Path(discovered))
+    seen: set[str] = set()
     for candidate in candidates:
+        key = str(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate.resolve()
-    raise ConfigError("Cannot find the Codex CLI in ChatGPT, Codex, or PATH")
+    checked = ", ".join(str(item) for item in candidates)
+    raise ConfigError(
+        f"Cannot find the Codex CLI in ChatGPT, Codex, or PATH; checked: {checked}"
+    )
 
 
 def clean_codex_env() -> dict[str, str]:
