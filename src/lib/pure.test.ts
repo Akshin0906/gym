@@ -7,10 +7,7 @@ import {
   isoWeekCutoff,
   lastNIsoWeeks,
 } from './analytics'
-import { shouldRemindToBackup } from './backup'
 import type { Exercise, LoggedSet, MuscleGroup } from '../db/types'
-
-const DAY = 24 * 60 * 60 * 1000
 
 function ex(
   id: string,
@@ -217,27 +214,5 @@ describe('lastNIsoWeeks', () => {
     const filled = lastNIsoWeeks([], 4, now)
     expect(filled).toHaveLength(4)
     expect(filled.every((w) => Object.keys(w.values).length === 0)).toBe(true)
-  })
-})
-
-describe('shouldRemindToBackup', () => {
-  const NOW = new Date(2024, 5, 1, 12).getTime()
-
-  it('never reminds when there is no data to lose', () => {
-    expect(shouldRemindToBackup(null, false, NOW)).toBe(false)
-    expect(shouldRemindToBackup(NOW, false, NOW)).toBe(false)
-  })
-
-  it('reminds when data exists but no export has ever happened', () => {
-    expect(shouldRemindToBackup(null, true, NOW)).toBe(true)
-  })
-
-  it('stays quiet for a recent export', () => {
-    expect(shouldRemindToBackup(NOW - 10 * DAY, true, NOW)).toBe(false)
-  })
-
-  it('reminds only once strictly past the 35-day threshold', () => {
-    expect(shouldRemindToBackup(NOW - 35 * DAY, true, NOW)).toBe(false)
-    expect(shouldRemindToBackup(NOW - 36 * DAY, true, NOW)).toBe(true)
   })
 })

@@ -105,7 +105,7 @@ export function ReleaseSection() {
       runner: readRunnerRelease(briefing ?? null),
       backend,
       backendError,
-      pendingLocalChanges: sync.localRevision > sync.syncedRevision,
+      pendingLocalChanges: sync.pendingSince != null,
     })
   }, [])
 
@@ -226,7 +226,7 @@ export function ReleaseSection() {
               ? 'Checking…'
               : state.pendingLocalChanges
                 ? 'Waiting to sync'
-                : 'Synced'
+                : 'No pending edits recorded'
           }
           detail={
             state?.pendingLocalChanges

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { ArrowRight, MessageCircle, Play, Plus, Sparkles, Zap } from 'lucide-react'
-import { BackupBanner } from '../components/BackupBanner'
+import { CloudSyncNotice } from '../components/CloudSyncNotice'
 import { ErrorAlert, LoadFailure } from '../components/Feedback'
 import { CoachLink, Header, SettingsLink } from '../components/Header'
 import { QuickAiNoteCard } from '../components/QuickAiNoteCard'
@@ -157,7 +157,7 @@ export function TodayScreen() {
         }
       />
       <div className="px-4 py-5 space-y-5 max-w-md mx-auto">
-        <BackupBanner />
+        <CloudSyncNotice />
 
         {/* The workout is the reason this screen exists, so it sits above the
             briefing, Coach, and note cards. On a phone those three used to push

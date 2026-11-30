@@ -8,6 +8,7 @@ const EMPTY_STATE: LocalSyncState = {
   id: LOCAL_SYNC_STATE_ID,
   localRevision: 0,
   syncedRevision: 0,
+  pendingSince: null,
   lastMutationAt: null,
   lastSyncedAt: null,
   lastSyncedCloudUpdatedAt: null,
@@ -18,12 +19,21 @@ const EMPTY_STATE: LocalSyncState = {
   nextAutoAttemptAt: null,
 }
 
-// Legacy rows written before the fence fields existed read back without them.
+// Old rows have no independent record of pending edits. After an auth reset
+// their zero watermark is ambiguous. Only infer edits from a known revision
+// gap within a session or from a device that has never reset its watermark.
 function withDefaults(row: LocalSyncState | undefined): LocalSyncState {
   if (!row) return EMPTY_STATE
+  let pendingSince = row.pendingSince
+  if (pendingSince === undefined) {
+    const hasWatermark = row.syncedRevision > 0 || row.lastSyncedAt != null
+    if (row.localRevision <= row.syncedRevision) pendingSince = null
+    else if (hasWatermark || !row.authEpoch) pendingSince = row.lastMutationAt ?? undefined
+  }
   return {
     ...EMPTY_STATE,
     ...row,
+    pendingSince,
     datasetEpoch: row.datasetEpoch ?? 0,
     authEpoch: row.authEpoch ?? 0,
     nextAutoAttemptAt: row.nextAutoAttemptAt ?? null,
@@ -107,6 +117,7 @@ export async function bumpLocalRevisionInTransaction(
     id: LOCAL_SYNC_STATE_ID,
     localRevision: current.localRevision + 1,
     lastMutationAt: now,
+    pendingSince: current.pendingSince ?? now,
     // New work is immediately eligible: backoff exists to stop a failing
     // upload from spinning, not to delay a fresh edit.
     nextAutoAttemptAt: null,
@@ -138,22 +149,26 @@ function rootTransaction(tx: Transaction | null): Transaction | null {
 export async function mutateLocalData<T>(
   tables: readonly Table[],
   body: () => Promise<T>,
+  didChange: (result: T) => boolean = () => true,
 ): Promise<T> {
   const scope: Table[] = [...tables, db.syncState]
   const outermost = Dexie.currentTransaction === null
+  let changed = false
   const result = await db.transaction('rw', scope, async () => {
     const value = await body()
     const root = rootTransaction(Dexie.currentTransaction)
-    if (root) {
-      if (bumpedTransactions.has(root)) return value
-      bumpedTransactions.add(root)
+    if (root && bumpedTransactions.has(root)) {
+      changed = true
+    } else if (didChange(value)) {
+      if (root) bumpedTransactions.add(root)
+      await bumpLocalRevisionInTransaction()
+      changed = true
     }
-    await bumpLocalRevisionInTransaction()
     return value
   })
   // Only announce once the outermost transaction has actually committed; an
   // enclosing transaction can still abort everything after the inner body runs.
-  if (outermost) notifyChanged('mutation')
+  if (outermost && changed) notifyChanged('mutation')
   return result
 }
 
@@ -188,6 +203,13 @@ export async function recordSyncSuccess(args: {
       // Never move the watermark backwards: an out-of-order retry response for
       // an older payload must not un-sync newer confirmed work.
       syncedRevision: Math.max(current.syncedRevision, args.capturedRevision),
+      // A partial acknowledgement can leave newer edits. Start their grace
+      // period at the latest known edit so they cannot inherit an old warning.
+      pendingSince: args.capturedRevision >= current.localRevision
+        ? null
+        : args.capturedRevision > current.syncedRevision && current.pendingSince !== null
+          ? current.lastMutationAt
+          : current.pendingSince,
       lastSyncedAt: now,
       lastSyncedCloudUpdatedAt: args.cloudUpdatedAt,
       lastSyncError: null,
@@ -299,13 +321,18 @@ export async function advanceAuthEpochIfCurrent(
 // out-number the restored dataset, and the dataset epoch fences it besides.
 export async function markDatasetReplacedInTransaction(
   previous: LocalSyncState,
-  now = Date.now(),
+  cloudUpdatedAt?: number,
 ): Promise<void> {
+  const now = Date.now()
+  const localRevision = previous.localRevision + 1
   await db.syncState.put({
     ...EMPTY_STATE,
     id: LOCAL_SYNC_STATE_ID,
-    localRevision: previous.localRevision + 1,
-    syncedRevision: 0,
+    localRevision,
+    syncedRevision: cloudUpdatedAt === undefined ? 0 : localRevision,
+    pendingSince: cloudUpdatedAt === undefined ? now : null,
+    lastSyncedAt: cloudUpdatedAt === undefined ? null : now,
+    lastSyncedCloudUpdatedAt: cloudUpdatedAt ?? null,
     lastMutationAt: now,
     datasetEpoch: previous.datasetEpoch + 1,
     // The session is unchanged by a restore, so the auth fence carries over.
@@ -317,6 +344,6 @@ export async function readLocalSyncStateInTransaction(): Promise<LocalSyncState>
   return withDefaults(await db.syncState.get(LOCAL_SYNC_STATE_ID))
 }
 
-export function announceDatasetReplaced(): void {
-  notifyChanged('mutation')
+export function announceDatasetReplaced(reason: SyncStateChangeReason): void {
+  notifyChanged(reason)
 }

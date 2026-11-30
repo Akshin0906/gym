@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '../schema'
+import { getLocalSyncState } from './syncState'
 import type {
   Exercise,
   Program,
@@ -313,6 +314,22 @@ describe('recordPreWorkoutCheckIn', () => {
     expect(
       (await db.workoutSessions.get('stale-release-active'))?.completedAt,
     ).not.toBeNull()
+  })
+})
+
+describe('endSession', () => {
+  it('commits the first finish once across concurrent calls and later retries', async () => {
+    const id = 'finish-once'
+    await db.workoutSessions.add(session(id))
+    const now = vi.spyOn(Date, 'now').mockReturnValue(200)
+    await Promise.all([endSession(id), endSession(id)])
+    expect((await db.workoutSessions.get(id))?.completedAt).toBe(200)
+    expect((await getLocalSyncState()).localRevision).toBe(1)
+
+    now.mockReturnValue(300)
+    await endSession(id)
+    expect((await db.workoutSessions.get(id))?.completedAt).toBe(200)
+    expect((await getLocalSyncState()).localRevision).toBe(1)
   })
 })
 

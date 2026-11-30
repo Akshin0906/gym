@@ -10,6 +10,7 @@ import type {
   LoadConvention,
   LoggedSet,
   MuscleGroup,
+  SessionExerciseSnapshot,
 } from '../db/types'
 import {
   exerciseLoadConvention,
@@ -344,13 +345,19 @@ export interface TonnageSummary {
   assumedUnitSets: number
 }
 
-export function summarizeTonnage(sets: LoggedSet[]): TonnageSummary {
+export function summarizeTonnage(
+  sets: LoggedSet[],
+  exerciseSnapshot: readonly SessionExerciseSnapshot[] = [],
+): TonnageSummary {
+  const snapshotByExercise = new Map(
+    exerciseSnapshot.map((row) => [row.exerciseId, row]),
+  )
   let tonnage = 0
   let countedSets = 0
   let excludedSets = 0
   let assumedUnitSets = 0
   for (const s of sets) {
-    const convention = resolveSetLoadConvention(s)
+    const convention = resolveSetLoadConvention(s, snapshotByExercise.get(s.exerciseId))
     const v = setVolumeForLoad(s.weightLbs, s.reps, convention)
     if (v === null) {
       excludedSets += 1

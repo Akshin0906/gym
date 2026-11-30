@@ -198,6 +198,7 @@ export async function endSession(id: string): Promise<void> {
     async () => {
       const session = await db.workoutSessions.get(id)
       if (!session) throw new Error('Session not found')
+      if (session.completedAt !== null) return false
       if (session.preWorkoutCheckIn === null) {
         const setCount = await db.loggedSets
           .where('workoutSessionId')
@@ -214,7 +215,9 @@ export async function endSession(id: string): Promise<void> {
           session.preWorkoutCheckIn?.recordedAt ?? 0,
         ),
       })
+      return true
     },
+    (changed) => changed,
   )
 }
 

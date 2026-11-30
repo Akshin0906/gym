@@ -50,8 +50,9 @@ enabled for public visitors.
   dated, source-linked evidence guide
   ([automation/evidence_guide.md](automation/evidence_guide.md)), because
   neither runtime model has browsing or tools.
-- **Settings:** export/import validated JSON backups, request persistent browser
-  storage, pair a cloud mirror, and optionally connect Oura recovery data.
+- **Settings** lets you pair a device, restore workouts from the latest cloud
+  snapshot, or export and import a JSON backup. You can also request persistent
+  browser storage and connect Oura.
 
 ## Architecture
 

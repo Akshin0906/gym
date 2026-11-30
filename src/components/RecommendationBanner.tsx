@@ -31,6 +31,7 @@ import {
   pacificDate,
   subscribeCloudSyncStatus,
   syncPendingLocalChanges,
+  type LocalSyncOutcome,
 } from '../lib/cloud'
 import {
   evaluateBriefingFreshness,
@@ -262,6 +263,15 @@ const TRAINING_TONE: Record<
   },
 }
 
+const SYNC_MESSAGES: Record<LocalSyncOutcome, string> = {
+  uploaded: 'Training data sent. A new briefing follows the next run.',
+  up_to_date: 'Training data already sent. Waiting on the next briefing.',
+  not_paired: 'Pair this device in Settings to sync.',
+  deferred_coach_reservation: 'Waiting for a Coach change to finish syncing.',
+  deferred_restore: 'Finish reviewing the cloud restore before syncing.',
+  backing_off: 'Cloud sync will retry automatically.',
+}
+
 // Always visible, above the fold: when the briefing is for, when it was
 // generated, and how current the training data behind it is. These are three
 // separate facts and the card never lets one stand in for another.
@@ -276,15 +286,7 @@ export function FreshnessRow({ freshness }: { freshness: BriefingFreshness }) {
     setSyncMessage(null)
     try {
       const outcome = await syncPendingLocalChanges('manual')
-      setSyncMessage(
-        outcome === 'uploaded'
-          ? 'Training data sent. A new briefing follows the next run.'
-          : outcome === 'up_to_date'
-            ? 'Training data already sent; waiting on the next briefing.'
-            : outcome === 'deferred_coach_reservation'
-              ? 'Waiting for a Coach change to finish syncing.'
-              : 'Pair this device in Settings to sync.',
-      )
+      setSyncMessage(SYNC_MESSAGES[outcome])
     } catch (err) {
       setSyncMessage(err instanceof Error ? err.message : String(err))
     } finally {

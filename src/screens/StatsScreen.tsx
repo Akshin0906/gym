@@ -35,7 +35,7 @@ import {
   resolveSetLoadConvention,
   setKindOf,
 } from '../lib/measurement'
-import { MUSCLE_LABEL, MUSCLE_ORDER } from '../lib/muscles'
+import { MUSCLE_COLORS, MUSCLE_LABEL, MUSCLE_ORDER } from '../lib/muscles'
 import {
   getDailyReadiness,
   getOuraToken,
@@ -50,21 +50,6 @@ import {
   startOfDay,
   subDays,
 } from 'date-fns'
-
-const MUSCLE_COLORS: Record<MuscleGroup, string> = {
-  chest: '#f87171',
-  back: '#60a5fa',
-  shoulders: '#fbbf24',
-  biceps: '#a78bfa',
-  triceps: '#f472b6',
-  forearms: '#94a3b8',
-  quads: '#34d399',
-  hamstrings: '#22d3ee',
-  glutes: '#fb923c',
-  calves: '#a3e635',
-  abs: '#e879f9',
-  traps: '#facc15',
-}
 
 // Distinct hues for overlaid 1RM lines. Order keeps the most common picks
 // (first eligible exercise) on the brand accent.

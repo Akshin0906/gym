@@ -16,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { ErrorAlert, Toast, type ToastNotice } from '../components/Feedback'
+import { AccessibleDialog } from '../components/AccessibleDialog'
 import { Header } from '../components/Header'
 import { ensureAiMemorySettings } from '../db/repositories/aiMemory'
 import {
@@ -25,18 +26,21 @@ import {
   downloadExport,
   importPayload,
 } from '../db/repositories/exportImport'
-import { markExportedNow } from '../lib/backup'
 import { ReleaseSection } from '../components/ReleaseSection'
 import {
+  cancelCloudSnapshotRestore,
   fetchCloudUpdates,
   getCloudAuthStatus,
   getCloudSyncStatus,
   isCloudConfigured,
   pairCloudDevice,
+  prepareCloudSnapshotRestore,
+  restoreCloudSnapshot,
   subscribeCloudSyncStatus,
   unpairCloudDevice,
-  syncPendingLocalChanges,
+  syncCloudSnapshotNow,
   type CloudAuthStatus,
+  type CloudRestorePreview,
   type CloudSyncStatus,
 } from '../lib/cloud'
 import {
@@ -88,7 +92,6 @@ export function SettingsScreen() {
     try {
       const payload = await buildExportPayload()
       downloadExport(payload)
-      markExportedNow()
       const c = payload.data
       showToast(
         `Exported ${c.exercises.length} exercises, ${c.workoutSessions.length} sessions, ${c.loggedSets.length} sets, ${c.aiNotes.length} AI notes, ${c.aiMemorySummaries.length} summaries.`,
@@ -119,7 +122,6 @@ export function SettingsScreen() {
     try {
       const backup = await buildExportPayload()
       downloadExport(backup)
-      markExportedNow()
       const text = await file.text()
       const result = await importPayload(text)
       useActiveWorkout.getState().setActiveSession(null)
@@ -152,16 +154,16 @@ export function SettingsScreen() {
 
         <section className="space-y-3">
           <h2 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] px-1">
-            Backup
+            Export to a file
           </h2>
           <p className="text-sm text-[var(--color-fg-dim)]">
-            iOS evicts PWA storage after ~7 weeks of non-use. Export regularly.
+            Save a JSON copy of the data on this device.
           </p>
           <button
             type="button"
             onClick={() => void handleExport()}
             disabled={exporting}
-            className="btn-primary w-full py-3 text-base"
+            className="btn-secondary w-full py-3 text-base"
           >
             <Download size={18} strokeWidth={2.25} />
             {exporting ? 'Exporting…' : 'Export all data'}
@@ -170,7 +172,7 @@ export function SettingsScreen() {
 
         <section className="space-y-3">
           <h2 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] px-1">
-            Restore
+            Restore from a file
           </h2>
           <p className="text-sm text-[var(--color-fg-dim)]">
             Import a previous export.{' '}
@@ -325,20 +327,20 @@ function CloudSyncSection({
     if (syncing || !configured) return
     setSyncing(true)
     try {
-      // `force` because an explicit "sync now" should reach the mirror even
-      // when the revision says nothing is pending. It still goes through the
-      // gate, so it cannot bypass single-flight or a Coach reservation.
-      const results = await Promise.allSettled([
-        syncPendingLocalChanges('manual', { force: true }),
+      const [snapshot, updates] = await Promise.allSettled([
+        syncCloudSnapshotNow(),
         fetchCloudUpdates(),
       ])
       setStatus(getCloudSyncStatus())
-      const failed = results.find(
-        (result): result is PromiseRejectedResult =>
-          result.status === 'rejected',
-      )
-      if (failed) throw failed.reason
-      onSynced('Cloud data refreshed.')
+      if (snapshot.status === 'rejected') throw snapshot.reason
+      if (updates.status === 'rejected') throw updates.reason
+      if (snapshot.value === 'deferred_restore') {
+        onSynced('Finish reviewing the cloud restore before syncing.')
+      } else if (snapshot.value === 'deferred_coach_reservation') {
+        onSynced('Waiting for the pending Coach change to sync.')
+      } else if (snapshot.value === 'uploaded' || snapshot.value === 'up_to_date') {
+        onSynced('Cloud data refreshed.')
+      }
     } catch {
       setStatus(getCloudSyncStatus())
     } finally {
@@ -364,10 +366,10 @@ function CloudSyncSection({
               ? `Device: ${auth.device?.name ?? 'This device'}`
               : checkingAuth
                 ? 'Checking device session'
-                : 'Pair once, then stay signed in'}
+                : 'Pair this device to sync or restore your workouts.'}
           </div>
           <div className="text-xs text-[var(--color-fg-faint)] mt-0.5 nums">
-            Snapshot: {formatDateTime(status.lastSnapshotUploadAt)}
+            Last synced snapshot: {formatDateTime(status.lastSnapshotUpdatedAt ?? status.lastSnapshotUploadAt)}
           </div>
           <div className="text-xs text-[var(--color-fg-faint)] mt-0.5 nums">
             Briefing check: {formatDateTime(status.lastBriefingFetchAt)}
@@ -453,6 +455,9 @@ function CloudSyncSection({
         )}
         {syncing ? 'Syncing…' : 'Sync now'}
       </button>
+      {configured && (
+        <CloudRestoreControl onRestored={onSynced} disabled={syncing || unpairing} />
+      )}
       {configured && status.lastSnapshotError && (
         <ErrorAlert message={`Cloud sync failed: ${status.lastSnapshotError}`} />
       )}
@@ -462,6 +467,155 @@ function CloudSyncSection({
       )}
       {authError && <ErrorAlert message={authError} />}
     </section>
+  )
+}
+
+function CloudRestoreControl({
+  disabled,
+  onRestored,
+}: {
+  disabled: boolean
+  onRestored: (message: string) => void
+}) {
+  const [preview, setPreview] = useState<CloudRestorePreview | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const mounted = useRef(false)
+  const awaitingConfirmation = useRef<CloudRestorePreview | null>(null)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (awaitingConfirmation.current) {
+        cancelCloudSnapshotRestore(awaitingConfirmation.current)
+        awaitingConfirmation.current = null
+      }
+    }
+  }, [])
+
+  async function reviewSnapshot() {
+    setError(null)
+    setBusy(true)
+    try {
+      const snapshot = await prepareCloudSnapshotRestore()
+      if (!mounted.current) {
+        cancelCloudSnapshotRestore(snapshot)
+        return
+      }
+      awaitingConfirmation.current = snapshot
+      setPreview(snapshot)
+    } catch (err) {
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (mounted.current) setBusy(false)
+    }
+  }
+
+  function cancel() {
+    if (!awaitingConfirmation.current) return
+    cancelCloudSnapshotRestore(awaitingConfirmation.current)
+    awaitingConfirmation.current = null
+    setPreview(null)
+  }
+
+  async function confirmRestore() {
+    const snapshot = awaitingConfirmation.current
+    if (!snapshot) return
+    awaitingConfirmation.current = null
+    setBusy(true)
+    try {
+      await restoreCloudSnapshot(snapshot)
+      useActiveWorkout.getState().setActiveSession(null)
+      useTimer.getState().stop()
+      if (mounted.current) onRestored('Cloud snapshot restored to this device.')
+    } catch (err) {
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (mounted.current) {
+        setBusy(false)
+        setPreview(null)
+      }
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={disabled || busy}
+        onClick={() => void reviewSnapshot()}
+        className="btn-secondary w-full py-2.5 text-sm"
+      >
+        <Download size={16} />
+        {busy && !preview ? 'Loading cloud snapshot…' : 'Restore from cloud'}
+      </button>
+      {error && <ErrorAlert message={error} />}
+      {preview && (
+        <AccessibleDialog
+          open
+          onClose={cancel}
+          labelledBy="cloud-restore-title"
+          describedBy="cloud-restore-description"
+          overlayClassName="items-center justify-center p-4"
+          className="card w-full max-w-sm p-5 space-y-4"
+        >
+          <h2 id="cloud-restore-title" className="text-lg font-bold">
+            Restore cloud snapshot?
+          </h2>
+          <div className="space-y-1 text-sm">
+            <p className="font-semibold">
+              Saved {formatDateTime(preview.updatedAt)}
+            </p>
+            <dl className="grid grid-cols-3 gap-3 py-1 nums">
+              <div>
+                <dt className="text-[var(--color-fg-dim)]">Workouts</dt>
+                <dd>{preview.workoutCount}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-fg-dim)]">Sets</dt>
+                <dd>{preview.setCount}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-fg-dim)]">Programs</dt>
+                <dd>{preview.programCount}</dd>
+              </div>
+            </dl>
+          </div>
+          <div id="cloud-restore-description" className="space-y-2 text-sm">
+            {preview.localDataPresent ? (
+              <p>
+                Restoring replaces the workout data on this device, which currently
+                holds {preview.localWorkoutCount} {preview.localWorkoutCount === 1 ? 'workout' : 'workouts'}.
+              </p>
+            ) : (
+              <p>Restoring replaces the workout data on this device with this snapshot.</p>
+            )}
+            {preview.hasUnsyncedChanges && (
+              <p className="font-semibold">Any local changes waiting to sync will be lost.</p>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="btn-secondary flex-1"
+              onClick={cancel}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-primary flex-1"
+              onClick={() => void confirmRestore()}
+              disabled={busy}
+            >
+              {busy ? 'Restoring…' : preview.localDataPresent ? 'Replace local data' : 'Restore snapshot'}
+            </button>
+          </div>
+        </AccessibleDialog>
+      )}
+    </>
   )
 }
 
@@ -538,7 +692,7 @@ function StorageSection() {
         next === 'persisted'
           ? 'Persistent storage was granted.'
           : next === 'transient'
-            ? 'The browser did not grant persistent storage. Keep exporting backups regularly.'
+            ? 'The browser did not grant persistent storage.'
             : 'Persistent storage is not available in this browser.',
       )
     } finally {
@@ -585,10 +739,10 @@ function StorageSection() {
               </div>
               <p className="text-xs text-[var(--color-fg-faint)] mt-0.5 leading-relaxed">
                 {status === 'persisted'
-                  ? "The browser agreed not to clear this app's data to reclaim space. Keep exporting anyway — that's the only recovery if the app is deleted or you clear site data."
+                  ? 'The browser protects local workout data when it needs to free up space.'
                   : status === 'transient'
-                    ? 'iOS may clear this data under storage pressure or after long disuse. Adding the app to your Home Screen makes a persistence grant far more likely.'
-                    : 'Persistent storage needs iOS 17+ / Safari 17+. Regular exports are your only safeguard here.'}
+                    ? 'The browser may clear local workout data when it needs to free up space.'
+                    : 'This browser manages local storage automatically.'}
               </p>
             </div>
           </div>

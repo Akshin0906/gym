@@ -2,14 +2,54 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../schema'
 import {
+  advanceAuthEpoch,
+  bumpLocalRevisionInTransaction,
   getLocalSyncState,
   mutateLocalData,
+  recordSyncSuccess,
 } from './syncState'
 import { createCustomExercise, updateExercise } from './exercises'
 import { normalizedExerciseName } from '../../lib/exerciseName'
 
 beforeEach(async () => {
   await Promise.all(db.tables.map((t) => t.clear()))
+})
+
+describe('pending edits across uploads and pairing changes', () => {
+  function edit(at: number) {
+    return db.transaction('rw', db.syncState, () => bumpLocalRevisionInTransaction(at))
+  }
+
+  it('keeps the first pending edit time until an upload makes progress', async () => {
+    await edit(100)
+    await edit(200)
+    const before = await getLocalSyncState()
+    expect(before.pendingSince).toBe(100)
+    await advanceAuthEpoch()
+    const current = await getLocalSyncState()
+    expect(current.pendingSince).toBe(100)
+    await recordSyncSuccess({ capturedRevision: 2, cloudUpdatedAt: 1, fence: before })
+    expect((await getLocalSyncState()).pendingSince).toBe(100)
+    await recordSyncSuccess({ capturedRevision: 1, cloudUpdatedAt: 2, fence: current })
+    expect((await getLocalSyncState()).pendingSince).toBe(200)
+    await recordSyncSuccess({ capturedRevision: 2, cloudUpdatedAt: 3, fence: current })
+    expect((await getLocalSyncState()).pendingSince).toBeNull()
+  })
+
+  it('infers only provably pending edits from rows written before pendingSince existed', async () => {
+    const state = await getLocalSyncState()
+    // Old builds zeroed the session watermark and lost its timestamp on logout.
+    // Dexie accepts undefined for a historical field without a schema upgrade.
+    await db.syncState.put({ ...state, localRevision: 3, lastMutationAt: 100 })
+    await db.syncState.update('local', { pendingSince: undefined })
+    expect((await getLocalSyncState()).pendingSince).toBe(100)
+    await db.syncState.update('local', { authEpoch: 1 })
+    expect((await getLocalSyncState()).pendingSince).toBeUndefined()
+    await db.syncState.update('local', { syncedRevision: 2 })
+    expect((await getLocalSyncState()).pendingSince).toBe(100)
+    await db.syncState.update('local', { syncedRevision: 3 })
+    expect((await getLocalSyncState()).pendingSince).toBeNull()
+  })
 })
 
 describe('local revision bumps exactly once per outermost mutation', () => {

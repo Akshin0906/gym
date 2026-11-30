@@ -7,7 +7,7 @@ import { CoachLink, Header } from '../components/Header'
 import { ExercisePickerSheet } from '../components/ExercisePickerSheet'
 import { ProgressRing } from '../components/ProgressRing'
 import { PreWorkoutCheckIn } from '../components/PreWorkoutCheckIn'
-import { SessionFeedback } from '../components/SessionFeedback'
+import { PostWorkoutFlow } from '../components/PostWorkoutFlow'
 import { SetLogger } from '../components/SetLogger'
 import { getExercisesByIds } from '../db/repositories/exercises'
 import {
@@ -72,9 +72,10 @@ export function ActiveWorkoutScreen() {
   const loadAll = useCallback(
     async (id: string) => {
       const s = await getSession(id)
-      if (!s) {
+      if (useActiveWorkout.getState().sessionId !== id) return
+      if (!s || s.completedAt !== null) {
         setActiveSession(null)
-        navigate('/')
+        navigate(s ? `/history/${s.id}` : '/', { replace: true })
         return
       }
       setSession(s)
@@ -110,9 +111,8 @@ export function ActiveWorkoutScreen() {
   }, [])
 
   // Track whether we ever had a session. If we did, a later transition to null
-  // means the workout was ended/deleted and the caller is navigating away —
-  // don't fight that navigation by redirecting to '/'. Only redirect when the
-  // screen was opened without an active session (direct nav).
+  // means it was ended/deleted. Let the caller show the summary or navigate.
+  // Only recover a session when this route opens without an active ID.
   const hadSessionRef = useRef(false)
   useUnsavedChangesWarning(
     dirtySetDrafts.size > 0 && feedbackForSessionId === null,
@@ -141,7 +141,7 @@ export function ActiveWorkoutScreen() {
     void getResumableSession().then((resumable) => {
       if (cancelled) return
       if (resumable) setActiveSession(resumable.id)
-      else navigate('/')
+      else navigate('/', { replace: true })
     })
     return () => {
       cancelled = true
@@ -173,6 +173,10 @@ export function ActiveWorkoutScreen() {
     // leave it in limbo. Feedback fields are patched after, or stay null
     // if the user skips.
     await endSession(session.id)
+    setFeedbackForSessionId(session.id)
+    if (useActiveWorkout.getState().sessionId === session.id) {
+      setActiveSession(null)
+    }
     // Through the coordinated gate: single-flight, and never inside a Coach
     // reservation window. The completed session and its durable revision are
     // already committed, so startup, foreground, and online recovery retry.
@@ -180,7 +184,6 @@ export function ActiveWorkoutScreen() {
       // The completed session and pending-sync marker are durable locally;
       // startup, foreground, and online recovery will try again.
     })
-    setFeedbackForSessionId(session.id)
   }
 
   async function handleFeedbackSave(answers: PostWorkoutFeedbackV2) {
@@ -193,8 +196,6 @@ export function ActiveWorkoutScreen() {
         // Settings keeps the last sync error and recovery keeps the retry.
       })
     }
-    setActiveSession(null)
-    navigate('/history')
   }
 
   async function handlePreWorkoutCheckIn(
@@ -206,11 +207,6 @@ export function ActiveWorkoutScreen() {
       perceivedRecovery,
     )
     setSession({ ...session, preWorkoutCheckIn })
-  }
-
-  function handleFeedbackSkip() {
-    setActiveSession(null)
-    navigate('/history')
   }
 
   function updateDone(nextIds: string[]) {
@@ -255,14 +251,13 @@ export function ActiveWorkoutScreen() {
 
   if (feedbackForSessionId) {
     return (
-      <>
-        <Header title={session.name} subtitle="Session check-in" />
-        <SessionFeedback
-          sessionName={session.name}
-          onSave={handleFeedbackSave}
-          onSkip={handleFeedbackSkip}
-        />
-      </>
+      <PostWorkoutFlow
+        sessionId={feedbackForSessionId}
+        sessionName={session.name}
+        programName={session.programName}
+        onSaveFeedback={handleFeedbackSave}
+        onExit={(path) => navigate(path, { replace: true })}
+      />
     )
   }
   if (
@@ -305,7 +300,7 @@ export function ActiveWorkoutScreen() {
   const totalWarmupSets = setsBySession.length - totalSetsLogged
   // Only sets whose recorded load is a real external weight contribute; a
   // machine setting or an assistance load is not lb-reps.
-  const totalVolume = summarizeTonnage(setsBySession).tonnage
+  const totalVolume = summarizeTonnage(setsBySession, session.exerciseSnapshot).tonnage
 
   // Full expanded exercise card. Shared by the active group (top) and a done
   // exercise that's been reopened in place (bottom). Its Done button collapses

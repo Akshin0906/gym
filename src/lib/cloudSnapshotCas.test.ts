@@ -172,6 +172,7 @@ describe('cloud snapshot version CAS', () => {
       // which is exactly what the legacy recovery fallback exists for.
       localRevision: 0,
       syncedRevision: 0,
+      pendingSince: null,
       lastMutationAt: null,
       lastSyncedAt: null,
       lastSyncedCloudUpdatedAt: null,
@@ -188,6 +189,7 @@ describe('cloud snapshot version CAS', () => {
         id: 'local',
         localRevision: 0,
         syncedRevision: 0,
+        pendingSince: null,
         lastMutationAt: null,
         lastSyncedAt: null,
         lastSyncedCloudUpdatedAt: null,

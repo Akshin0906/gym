@@ -309,6 +309,10 @@ export interface LocalSyncState {
   id: 'local'
   localRevision: number
   syncedRevision: number
+  // When local edits began waiting for an upload. Resetting the session's
+  // syncedRevision on sign-out does not create new edits. An absent value
+  // means an old build already erased the watermark and the status is unknown.
+  pendingSince?: number | null
   lastMutationAt: number | null
   lastSyncedAt: number | null
   lastSyncedCloudUpdatedAt: number | null

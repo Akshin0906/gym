@@ -1,7 +1,15 @@
 import {
+  assertPendingReceiptsRestorable,
   buildExportPayload,
   buildExportPayloadAtRevision,
+  MAX_IMPORT_ROWS_PER_TABLE,
+  readLocalRestoreInfo,
+  restoreSnapshotPayload,
+  validatePayload,
+  type CloudRestoreTarget,
+  type ExportPayload,
 } from '../db/repositories/exportImport'
+import { beginSnapshotReview, SnapshotReviewActiveError, withSnapshotUploadLock } from './cloudSnapshotLock'
 import { upsertDailyBriefing } from '../db/repositories/dailyBriefings'
 import { mergeCodexCloudMemory } from '../db/repositories/aiMemory'
 import { listPendingCoachActionResults } from '../db/repositories/chatActions'
@@ -9,6 +17,7 @@ import {
   advanceAuthEpoch,
   advanceAuthEpochIfCurrent,
   clearAutoSyncBackoff,
+  fenceMatches,
   getLocalSyncState,
   isAutoSyncBackedOff,
   readSyncFence,
@@ -16,7 +25,7 @@ import {
   recordSyncSuccess,
   subscribeLocalMutations,
 } from '../db/repositories/syncState'
-import type { SyncFence } from '../db/types'
+import type { LocalSyncState, SyncFence } from '../db/types'
 import { BRIEFING_MODE_REASONS } from '../db/types'
 import type {
   AiMemorySummary,
@@ -564,6 +573,12 @@ function parseMemoryPayload(raw: unknown): {
 async function currentSnapshotUpdatedAt(
   fence: SyncFence,
 ): Promise<number | null> {
+  return (await readCloudSnapshot(fence))?.updatedAt ?? null
+}
+
+async function readCloudSnapshot(
+  fence: SyncFence,
+): Promise<{ updatedAt: number; payload: unknown } | null> {
   const res = await fetch('/api/cloud/snapshot', {
     credentials: 'include',
     cache: 'no-store',
@@ -581,13 +596,107 @@ async function currentSnapshotUpdatedAt(
   const snapshot = isObject(body) ? body.snapshot : null
   const updatedAt = isObject(snapshot) ? snapshot.updatedAt : null
   if (
+    !isObject(snapshot) ||
     typeof updatedAt !== 'number' ||
     !Number.isSafeInteger(updatedAt) ||
     updatedAt < 0
   ) {
     throw new Error('Malformed cloud snapshot version response')
   }
-  return updatedAt
+  return { updatedAt, payload: snapshot.payload }
+}
+
+export interface CloudRestorePreview {
+  updatedAt: number
+  workoutCount: number
+  setCount: number
+  programCount: number
+  localWorkoutCount: number
+  localDataPresent: boolean
+  hasUnsyncedChanges: boolean
+}
+
+let restoreReview: {
+  preview: CloudRestorePreview
+  payload: ExportPayload
+  target: CloudRestoreTarget
+  release: () => void
+  confirming: boolean
+} | null = null
+
+export async function prepareCloudSnapshotRestore(): Promise<CloudRestorePreview> {
+  if (!isCloudConfigured()) throw new CloudAuthLostError()
+  const release = await beginSnapshotReview()
+  try {
+    const local = await readLocalRestoreInfo()
+    const remote = await readCloudSnapshot(local.state)
+    if (!remote) throw new Error('There is no cloud workout copy to restore yet.')
+    const payload = validatePayload(remote.payload, MAX_IMPORT_ROWS_PER_TABLE)
+    const state = await getLocalSyncState()
+    if (
+      !isCloudConfigured() ||
+      !fenceMatches(state, local.state) ||
+      state.localRevision !== local.state.localRevision
+    ) {
+      throw new Error('Device data or pairing changed. Review the cloud copy again.')
+    }
+    assertPendingReceiptsRestorable(local.receipts, payload.data.chatActionReceipts)
+    const preview = {
+      updatedAt: remote.updatedAt,
+      workoutCount: payload.data.workoutSessions.length,
+      setCount: payload.data.loggedSets.length,
+      programCount: payload.data.programs.length,
+      localWorkoutCount: local.workouts,
+      localDataPresent: local.personalData,
+      hasUnsyncedChanges: state.pendingSince != null ||
+        (state.pendingSince === undefined && state.localRevision > state.syncedRevision) ||
+        (state.localRevision === 0 && hasPendingCloudSnapshotSync()),
+    }
+    restoreReview = {
+      preview,
+      payload,
+      release,
+      confirming: false,
+      target: {
+        authEpoch: state.authEpoch,
+        datasetEpoch: state.datasetEpoch,
+        localRevision: local.state.localRevision,
+        cloudUpdatedAt: remote.updatedAt,
+      },
+    }
+    return preview
+  } catch (error) {
+    release()
+    throw error
+  }
+}
+
+export function cancelCloudSnapshotRestore(preview: CloudRestorePreview): void {
+  if (restoreReview?.preview !== preview || restoreReview.confirming) return
+  restoreReview.release()
+  restoreReview = null
+}
+
+export async function restoreCloudSnapshot(preview: CloudRestorePreview): Promise<void> {
+  const review = restoreReview
+  if (!review || review.preview !== preview || review.confirming) {
+    throw new Error('Review the cloud copy again before restoring.')
+  }
+  review.confirming = true
+  try {
+    if (!isCloudConfigured()) throw new CloudAuthLostError()
+    if (await currentSnapshotUpdatedAt(review.target) !== review.target.cloudUpdatedAt) {
+      throw new Error('The cloud copy changed. Review the latest copy before restoring.')
+    }
+    if (!isCloudConfigured()) throw new CloudAuthLostError()
+    const pending = readPendingCloudSnapshot()
+    await restoreSnapshotPayload(review.payload, review.target)
+    clearPendingCloudSnapshot(pending)
+    saveStatus({ lastSnapshotUpdatedAt: review.target.cloudUpdatedAt, lastSnapshotError: null })
+  } finally {
+    restoreReview = null
+    review.release()
+  }
 }
 
 interface CompletedWorkoutSummary {
@@ -649,7 +758,14 @@ async function responseErrorCode(res: Response): Promise<string | null> {
 export async function uploadCloudSnapshot(
   trigger: CloudSnapshotTrigger,
 ): Promise<{ updatedAt: number }> {
-  const pending = queueCloudSnapshotSync(trigger)
+  return withSnapshotUploadLock(() => putCloudSnapshot(trigger))
+}
+
+async function putCloudSnapshot(
+  trigger: CloudSnapshotTrigger,
+  createOnly = false,
+): Promise<{ updatedAt: number, alreadyExists?: boolean }> {
+  const pending = createOnly ? null : queueCloudSnapshotSync(trigger)
   try {
     // The cached pairing bit is advisory. A valid secure server cookie can
     // outlive localStorage, so repair that state before abandoning an upload.
@@ -662,6 +778,9 @@ export async function uploadCloudSnapshot(
       // conflict is a fresh operation and must be judged on current state.
       const versionFence = await readSyncFence()
       const baseUpdatedAt = await currentSnapshotUpdatedAt(versionFence)
+      if (createOnly && baseUpdatedAt !== null) {
+        return { updatedAt: baseUpdatedAt, alreadyExists: true }
+      }
       const { payload, capturedRevision, fence } =
         await buildExportPayloadAtRevision()
       const res = await fetch('/api/cloud/snapshot', {
@@ -757,6 +876,7 @@ export type LocalSyncOutcome =
   | 'up_to_date'
   | 'not_paired'
   | 'deferred_coach_reservation'
+  | 'deferred_restore'
   | 'backing_off'
 
 export interface LocalSyncOptions {
@@ -765,10 +885,21 @@ export interface LocalSyncOptions {
   // Manual and reconnect triggers leave it false: an explicit user action or a
   // regained network is new information and should be tried immediately.
   respectBackoff?: boolean
-  // Upload even when the revision says nothing is pending. Only the Settings
-  // "sync now" button uses this; it never bypasses the reservation gate or the
-  // single-flight guard.
+  // Legacy recovery may confirm that this device holds a newer workout even
+  // though it predates revision tracking.
   force?: boolean
+  // A clean device can create an absent snapshot, without replacing one that
+  // already exists or was concurrently created on another device.
+  initializeIfMissing?: boolean
+}
+
+function cleanAfterPairing(state: LocalSyncState): boolean {
+  return state.authEpoch > 0 && state.localRevision > 0 &&
+    state.syncedRevision === 0 && state.pendingSince === null
+}
+
+export function syncCloudSnapshotNow(): Promise<LocalSyncOutcome> {
+  return syncPendingLocalChanges('manual', { initializeIfMissing: true })
 }
 
 let inFlightLocalSync: Promise<LocalSyncOutcome> | null = null
@@ -806,16 +937,23 @@ export async function syncPendingLocalChanges(
     }
 
     const state = await getLocalSyncState()
-    const legacyPending = hasPendingCloudSnapshotSync()
-    if (
-      !options.force &&
-      state.localRevision <= state.syncedRevision &&
-      !legacyPending
-    ) {
-      return 'up_to_date'
-    }
+    const pending = readPendingCloudSnapshot()
+    // A crash after the IndexedDB restore commits can leave its superseded
+    // localStorage retry marker behind. The confirmed copy already covers it.
+    const alreadyMirrored = pending !== null && state.lastSyncedAt !== null &&
+      state.localRevision === state.syncedRevision && pending.queuedAt <= state.lastSyncedAt
+    if (alreadyMirrored) clearPendingCloudSnapshot(pending)
+    const legacyPending = pending !== null && !alreadyMirrored
+    const clean = cleanAfterPairing(state) ||
+      (state.localRevision <= state.syncedRevision && !legacyPending)
+    if (clean && !options.force && !options.initializeIfMissing) return 'up_to_date'
     try {
-      await uploadCloudSnapshot(trigger)
+      if (clean && options.initializeIfMissing) {
+        const result = await withSnapshotUploadLock(() => putCloudSnapshot(trigger, true))
+        if (result.alreadyExists) return 'up_to_date'
+      } else {
+        await uploadCloudSnapshot(trigger)
+      }
     } catch (err) {
       // A reservation can exist server-side without a local pending receipt —
       // for example when the app closed between reserving and writing one. The
@@ -823,6 +961,7 @@ export async function syncPendingLocalChanges(
       if (err instanceof CoachReservationActiveError) {
         return 'deferred_coach_reservation'
       }
+      if (err instanceof SnapshotReviewActiveError) return 'deferred_restore'
       throw err
     }
     return 'uploaded'
@@ -857,7 +996,8 @@ export async function recoverCloudSnapshot(): Promise<boolean> {
   // its first post-upgrade revision is 0, so nothing above would fire. Only
   // move the mirror forward when this device has a newer completed workout; do
   // not overwrite a newer cloud source with an empty or older local database.
-  const legacyFence = await readSyncFence()
+  const legacyFence = await getLocalSyncState()
+  if (legacyFence.localRevision !== 0) return false
   const [cloud, localPayload] = await Promise.all([
     currentCloudWorkoutSummary(legacyFence),
     buildExportPayload(),
@@ -1034,13 +1174,13 @@ export function startLocalSyncScheduler(): () => void {
       cancel()
       return
     }
-    if (outcome === 'deferred_coach_reservation') {
+    if (outcome === 'deferred_coach_reservation' || outcome === 'deferred_restore') {
       scheduleIn(COACH_RESERVATION_RETRY_MS)
       return
     }
     const state = await getLocalSyncState()
     if (stopped) return
-    if (state.localRevision <= state.syncedRevision) {
+    if (state.localRevision <= state.syncedRevision || cleanAfterPairing(state)) {
       cancel()
       return
     }

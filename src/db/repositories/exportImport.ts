@@ -11,8 +11,10 @@ import { postWorkoutFeedbackValidationIssue } from '../../lib/postWorkoutFeedbac
 import { preWorkoutCheckInValidationIssue } from '../../lib/preWorkoutCheckIn'
 import { unfinishedWorkValidationIssue } from '../../lib/unfinishedWork'
 import { weightValidationIssue } from './sessions'
+import { AI_MEMORY_SETTINGS_ID } from './aiMemory'
 import {
   announceDatasetReplaced,
+  fenceMatches,
   markDatasetReplacedInTransaction,
   readLocalSyncStateInTransaction,
 } from './syncState'
@@ -739,7 +741,7 @@ function assertRelationships(data: ExportPayload['data']): void {
   )
 }
 
-function validatePayload(
+export function validatePayload(
   raw: unknown,
   maxRowsPerTable?: number,
 ): ExportPayload {
@@ -884,16 +886,96 @@ export async function importPayload(rawJson: string): Promise<{
   assertImportByteLength(new TextEncoder().encode(rawJson).byteLength)
   const parsed: unknown = JSON.parse(rawJson)
   const payload = validatePayload(parsed, MAX_IMPORT_ROWS_PER_TABLE)
+  return replaceDataset(payload)
+}
+
+export interface CloudRestoreTarget extends SyncFence {
+  localRevision: number
+  cloudUpdatedAt: number
+}
+
+export async function readLocalRestoreInfo() {
+  return db.transaction('r', db.tables, async () => {
+    const [state, workouts, programs, notes, recommendations, customExercise, settings, receipts] =
+      await Promise.all([
+        readLocalSyncStateInTransaction(),
+        db.workoutSessions.count(),
+        db.programs.count(),
+        db.aiNotes.count(),
+        db.recommendations.count(),
+        db.exercises
+          .filter((row) => row.isCustom || row.hiddenFromLibrary || !!row.measurement)
+          .first(),
+        db.aiMemorySettings.get(AI_MEMORY_SETTINGS_ID),
+        db.chatActionReceipts.toArray(),
+      ])
+    return {
+      state,
+      workouts,
+      receipts,
+      personalData:
+        state.localRevision > 0 || workouts > 0 || programs > 0 || notes > 0 ||
+        recommendations > 0 || !!customExercise || !!settings?.currentContext ||
+        settings?.paused === true || receipts.length > 0,
+    }
+  })
+}
+
+// An unfinished local Coach change may be discarded only when the cloud
+// snapshot already contains exactly the receipt produced by that change.
+export function assertPendingReceiptsRestorable(
+  local: ChatActionReceipt[],
+  remote: ChatActionReceipt[],
+) {
+  const saved = new Map(remote.map((receipt) => [receipt.proposalId, receipt]))
+  for (const receipt of local) {
+    const result = parseCoachActionResultJson(receipt.resultJson)
+    if (!result.syncPending) continue
+    const proof = saved.get(receipt.proposalId)
+    if (
+      proof?.sourceStateHash === receipt.sourceStateHash &&
+      proof.appliedAt === receipt.appliedAt
+    ) {
+      const cloudResult = parseCoachActionResultJson(proof.resultJson)
+      const pendingResult = { ...cloudResult, syncPending: true }
+      if (JSON.stringify(pendingResult) === JSON.stringify(result)) continue
+    }
+    throw new Error('Finish syncing the pending Coach change before restoring.')
+  }
+}
+
+// Only a validated, version-checked cloud snapshot can establish a clean
+// watermark. File imports must always leave the replacement pending.
+export async function restoreSnapshotPayload(
+  payload: ExportPayload,
+  target: CloudRestoreTarget,
+) {
+  return replaceDataset(validatePayload(payload, MAX_IMPORT_ROWS_PER_TABLE), target)
+}
+
+async function replaceDataset(payload: ExportPayload, cloud?: CloudRestoreTarget) {
   const importedExercises = withUniqueNormalizedNames(payload.data.exercises)
   await db.transaction('rw', db.tables, async () => {
-    // Read the outgoing sync bookkeeping before the clear, then rewrite it
-    // inside the same transaction. The restored rows and the durable "this
-    // device is ahead of the mirror" marker therefore commit together: a crash
-    // can leave the old dataset or the new one, never the new dataset silently
-    // marked as already mirrored.
     const previousSync = await readLocalSyncStateInTransaction()
+    if (
+      cloud &&
+      (!fenceMatches(previousSync, cloud) || previousSync.localRevision !== cloud.localRevision)
+    ) {
+      throw new Error('Device data or pairing changed. Review the cloud copy again.')
+    }
+    let receipts = payload.data.chatActionReceipts
+    if (cloud) {
+      assertPendingReceiptsRestorable(await db.chatActionReceipts.toArray(), receipts)
+      // A receipt in this authenticated mirror has already been published.
+      // Preserve its proof and allow normal Coach reconciliation to finalize it.
+      receipts = receipts.map((receipt) => {
+        const result = parseCoachActionResultJson(receipt.resultJson)
+        if (result.syncPending !== true) return receipt
+        return { ...receipt, resultJson: JSON.stringify({ ...result, syncPending: false }) }
+      })
+    }
     await Promise.all(db.tables.map((t) => t.clear()))
-    await markDatasetReplacedInTransaction(previousSync)
+    await markDatasetReplacedInTransaction(previousSync, cloud?.cloudUpdatedAt)
     await db.exercises.bulkAdd(importedExercises)
     await db.programs.bulkAdd(payload.data.programs)
     await db.sessionTemplates.bulkAdd(payload.data.sessionTemplates)
@@ -905,9 +987,9 @@ export async function importPayload(rawJson: string): Promise<{
     await db.aiMemorySettings.bulkAdd(payload.data.aiMemorySettings)
     await db.aiNotes.bulkAdd(payload.data.aiNotes)
     await db.aiMemorySummaries.bulkAdd(payload.data.aiMemorySummaries)
-    await db.chatActionReceipts.bulkAdd(payload.data.chatActionReceipts)
+    await db.chatActionReceipts.bulkAdd(receipts)
   })
-  announceDatasetReplaced()
+  announceDatasetReplaced(cloud ? 'sync' : 'mutation')
   const renamedExerciseCount = importedExercises.filter(
     (row, index) => row.name !== payload.data.exercises[index].name,
   ).length
