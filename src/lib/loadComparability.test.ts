@@ -21,7 +21,6 @@ import {
   createProgram,
   setProgramActive,
 } from '../db/repositories/programs'
-import { RPE_ANCHOR_HINT } from '../components/SetLogger'
 import { estimateUnavailableReason } from '../components/ExerciseDetailOverlay'
 import type { Exercise, LoggedSet } from '../db/types'
 
@@ -129,14 +128,6 @@ describe('estimate caveats', () => {
       oneRepMaxEstimateNotes([set({ id: 'a', loggedAt: 1, reps: 1 })])
         .hasSingleRepSet,
     ).toBe(true)
-  })
-})
-
-describe('set logging effort anchors', () => {
-  it('states the reps-in-reserve anchors and that RPE is optional', () => {
-    expect(RPE_ANCHOR_HINT).toContain('optional')
-    expect(RPE_ANCHOR_HINT).toContain('2 reps left')
-    expect(RPE_ANCHOR_HINT).toContain('whole-session')
   })
 })
 

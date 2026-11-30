@@ -60,8 +60,8 @@ beforeEach(async () => {
   await Promise.all(db.tables.map((t) => t.clear()))
 })
 
-describe('SetLogger set classification (browser)', () => {
-  it('reclassifies an existing set as a warm-up through the edit form', async () => {
+describe('SetLogger (browser)', () => {
+  it('edits a set without changing its classification', async () => {
     const exerciseId = await seed()
     const logged = await logSet({
       sessionId: SESSION_ID,
@@ -72,7 +72,7 @@ describe('SetLogger set classification (browser)', () => {
     })
     const onChange = vi.fn()
 
-    const { rerender } = render(
+    render(
       <SetLogger
         sessionId={SESSION_ID}
         exerciseId={exerciseId}
@@ -83,35 +83,25 @@ describe('SetLogger set classification (browser)', () => {
       />,
     )
 
-    // Not a warm-up yet, so no badge.
-    expect(screen.queryByText('Warm-up')).toBeNull()
-
     await userEvent.click(screen.getByRole('button', { name: /edit set/i }))
-    await userEvent.click(
-      screen.getByRole('checkbox', { name: /^warm-up set/i }),
-    )
+    expect(screen.queryByRole('checkbox', { name: /warm-up/i })).toBeNull()
+    expect(screen.queryByText(/RPE is optional and per set/i)).toBeNull()
+    const editForm = within(screen.getByRole('listitem'))
+    await userEvent.clear(editForm.getByLabelText(/^reps$/i))
+    await userEvent.type(editForm.getByLabelText(/^reps$/i), '13')
+    await userEvent.clear(editForm.getByLabelText(/^rpe$/i))
+    await userEvent.type(editForm.getByLabelText(/^rpe$/i), '9')
     await userEvent.click(screen.getByRole('button', { name: /save/i }))
 
     await waitFor(async () => {
-      expect((await db.loggedSets.get(logged.id))?.setKind).toBe('warmup')
+      const saved = await db.loggedSets.get(logged.id)
+      expect(saved).toMatchObject({ reps: 13, rpe: 9 })
+      expect(saved?.setKind).toBeUndefined()
     })
     expect(onChange).toHaveBeenCalled()
-
-    // And the row now says so.
-    rerender(
-      <SetLogger
-        sessionId={SESSION_ID}
-        exerciseId={exerciseId}
-        existingSets={await currentSets(exerciseId)}
-        previousSets={[]}
-        defaultRestSeconds={75}
-        onChange={onChange}
-      />,
-    )
-    expect(screen.getByText('Warm-up')).toBeTruthy()
   })
 
-  it('reclassifies a warm-up back to a working set', async () => {
+  it('preserves a previously logged warm-up when editing its reps', async () => {
     const exerciseId = await seed()
     const logged = await logSet({
       sessionId: SESSION_ID,
@@ -135,17 +125,20 @@ describe('SetLogger set classification (browser)', () => {
 
     expect(screen.getByText('Warm-up')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /edit set/i }))
-    const checkbox = screen.getByRole('checkbox', { name: /^warm-up set/i })
-    expect((checkbox as HTMLInputElement).checked).toBe(true)
-    await userEvent.click(checkbox)
+    const editForm = within(screen.getByRole('listitem'))
+    await userEvent.clear(editForm.getByLabelText(/^reps$/i))
+    await userEvent.type(editForm.getByLabelText(/^reps$/i), '13')
     await userEvent.click(screen.getByRole('button', { name: /save/i }))
 
     await waitFor(async () => {
-      expect((await db.loggedSets.get(logged.id))?.setKind).toBe('working')
+      expect(await db.loggedSets.get(logged.id)).toMatchObject({
+        reps: 13,
+        setKind: 'warmup',
+      })
     })
   })
 
-  it('logs a new set as a warm-up when the box is ticked', async () => {
+  it('logs a regular set with optional RPE and no warm-up control', async () => {
     const exerciseId = await seed()
 
     render(
@@ -159,15 +152,18 @@ describe('SetLogger set classification (browser)', () => {
       />,
     )
 
+    expect(screen.queryByRole('checkbox', { name: /warm-up/i })).toBeNull()
+    expect(screen.queryByText(/RPE is optional and per set/i)).toBeNull()
+    expect(screen.getByLabelText(/^rpe$/i)).toBeTruthy()
     await userEvent.type(screen.getByLabelText(/weight in pounds/i), '20')
     await userEvent.type(screen.getByLabelText(/^reps$/i), '12')
-    await userEvent.click(
-      screen.getByRole('checkbox', { name: /log as warm-up set/i }),
-    )
     await userEvent.click(screen.getByRole('button', { name: /log set/i }))
 
     await waitFor(async () => {
-      expect((await currentSets(exerciseId))[0]?.setKind).toBe('warmup')
+      const sets = await currentSets(exerciseId)
+      expect(sets).toHaveLength(1)
+      expect(sets[0]).toMatchObject({ weightLbs: 20, reps: 12, rpe: null })
+      expect(sets[0].setKind ?? 'working').toBe('working')
     })
   })
 

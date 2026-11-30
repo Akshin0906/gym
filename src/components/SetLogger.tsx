@@ -185,24 +185,6 @@ export function SetLogger({
   )
 }
 
-// RPE here is a SET rating, and it is an estimate the lifter makes — not a
-// measurement and not the whole-session rating collected after the workout.
-// Stating the reps-in-reserve anchors next to the field is what makes the
-// number mean the same thing from one set to the next; leaving it blank stays
-// a perfectly good answer.
-export const RPE_ANCHOR_HINT =
-  'RPE is optional and per set — roughly 8 = about 2 reps left, 9 = about 1, ' +
-  '10 = no more with good technique. Your own estimate; the after-workout ' +
-  'rating is a separate whole-session number.'
-
-function RpeAnchorHint() {
-  return (
-    <p className="px-1 text-[11px] leading-relaxed text-[var(--color-fg-faint)]">
-      {RPE_ANCHOR_HINT}
-    </p>
-  )
-}
-
 function SetNumberBadge({ n }: { n: number }) {
   return (
     <div className="shrink-0 w-8 h-8 rounded-full bg-[var(--color-surface-2)] border border-[var(--color-border)] flex items-center justify-center text-sm font-bold nums text-[var(--color-fg-dim)]">
@@ -226,7 +208,6 @@ function SetRow({
   const [w, setW] = useState(String(set.weightLbs))
   const [r, setR] = useState(String(set.reps))
   const [rpe, setRpe] = useState(set.rpe === null ? '' : String(set.rpe))
-  const [warmup, setWarmup] = useState(setKindOf(set) === 'warmup')
   const [error, setError] = useState<string | null>(null)
   // This row's OWN frozen measurement, not the session's current plan: an
   // existing set is edited under the units it was recorded with, so the label,
@@ -236,12 +217,7 @@ function SetRow({
     editing &&
     (w !== String(set.weightLbs) ||
       r !== String(set.reps) ||
-      rpe !== (set.rpe === null ? '' : String(set.rpe)) ||
-      warmup !== (setKindOf(set) === 'warmup'))
-
-  useEffect(() => {
-    if (!editing) setWarmup(setKindOf(set) === 'warmup')
-  }, [editing, set])
+      rpe !== (set.rpe === null ? '' : String(set.rpe)))
 
   useEffect(() => {
     const draftId = `edit:${set.id}`
@@ -295,9 +271,6 @@ function SetRow({
         weightLbs: Number(w),
         reps: Number(r),
         rpe: rpe === '' ? null : Number(rpe),
-        // Always written on save, so an unclassified legacy row becomes an
-        // explicit working set once the athlete has looked at it.
-        setKind: warmup ? 'warmup' : 'working',
       })
       setEditing(false)
       setError(null)
@@ -334,16 +307,6 @@ function SetRow({
             optional
           />
         </div>
-        <RpeAnchorHint />
-        <label className="flex items-center gap-2 px-1 text-xs text-[var(--color-fg-dim)] cursor-pointer">
-          <input
-            type="checkbox"
-            checked={warmup}
-            onChange={(e) => setWarmup(e.target.checked)}
-            className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
-          />
-          Warm-up set (excluded from target attainment)
-        </label>
         {error && <p className="text-xs text-red-400 px-1">{error}</p>}
         <div className="flex gap-2">
           <button
@@ -483,7 +446,6 @@ function NewSetRow({
   const [w, setW] = useState(previousSet ? String(previousSet.weightLbs) : '')
   const [r, setR] = useState(previousSet ? String(previousSet.reps) : '')
   const [rpe, setRpe] = useState('')
-  const [warmup, setWarmup] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const committedSetCountRef = useRef(nextSetNumber - 1)
@@ -511,16 +473,12 @@ function NewSetRow({
         weightLbs: Number(w),
         reps: Number(r),
         rpe: rpe === '' ? null : Number(rpe),
-        // Only recorded when the athlete says so. Leaving it off keeps the row
-        // unclassified rather than asserting it was a working set.
-        ...(warmup ? { setKind: 'warmup' as const } : {}),
       })
       // Light tactile confirmation that the set committed — the most frequent
       // in-gym action, otherwise silent.
       vibrate(10)
       committedDraftRef.current = { w, r, rpe: '' }
       setRpe('')
-      setWarmup(false)
       // Update synchronously before the IndexedDB refresh/rerender. A fast tap
       // on Start Rest must see the just-committed final set.
       committedSetCountRef.current = result.setNumber
@@ -566,16 +524,6 @@ function NewSetRow({
           optional
         />
       </div>
-      <RpeAnchorHint />
-      <label className="flex items-center gap-2 px-1 text-xs text-[var(--color-fg-dim)] cursor-pointer">
-        <input
-          type="checkbox"
-          checked={warmup}
-          onChange={(e) => setWarmup(e.target.checked)}
-          className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
-        />
-        Log as warm-up set (excluded from target attainment)
-      </label>
       {error && <p className="text-xs text-red-400 px-1">{error}</p>}
       <div className="flex gap-2">
         <button
