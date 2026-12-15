@@ -23,8 +23,6 @@ import type {
 } from '../db/types'
 import {
   buildWeeklySetCountsSplit,
-  buildWeeklyTonnage,
-  buildWeeklyVolume,
   estimated1RMForLoad,
   lastNIsoWeeks,
   summarizeTonnage,
@@ -82,10 +80,6 @@ const LINE_COLORS = [
 const MIN_DAYS_FOR_TREND = 3
 const RECENT_WEEKS = 4
 type TrendRow = { day: number } & Record<string, number>
-
-function fmtVolume(n: number): string {
-  return n.toLocaleString(undefined, { maximumFractionDigits: 1 })
-}
 
 export function StatsScreen() {
   const [allSets, setAllSets] = useState<LoggedSet[]>([])
@@ -230,34 +224,10 @@ export function StatsScreen() {
     })
   }
 
-  const volumeWeeks = useMemo(
-    // Contiguous last-N ISO weeks (gaps shown as 0) rather than the last N weeks
-    // that contain data, so a layoff/deload reads as a dip instead of vanishing.
-    () => lastNIsoWeeks(buildWeeklyVolume(allSets, exMap), RECENT_WEEKS),
-    [allSets, exMap],
-  )
-
-  const tableMuscles = useMemo(() => {
-    const present = new Set<MuscleGroup>()
-    for (const row of volumeWeeks) {
-      for (const m of Object.keys(row.values) as MuscleGroup[]) {
-        if ((row.values[m] ?? 0) > 0) present.add(m)
-      }
-    }
-    return MUSCLE_ORDER.filter((m) => present.has(m))
-  }, [volumeWeeks])
-
   const setCountWeeks = useMemo(
     () => buildWeeklySetCountsSplit(allSets, exMap),
     [allSets, exMap],
   )
-
-  const tonnageWeeks = useMemo(() => {
-    const byKey = new Map(
-      buildWeeklyTonnage(allSets, exMap).map((row) => [row.weekKey, row]),
-    )
-    return volumeWeeks.map((week) => byKey.get(week.weekKey) ?? null)
-  }, [allSets, exMap, volumeWeeks])
 
   const setCountMuscles = useMemo(() => {
     const present = new Set<MuscleGroup>()
@@ -270,7 +240,8 @@ export function StatsScreen() {
 
   const recentSetCountWeeks = useMemo(() => {
     const byKey = new Map(setCountWeeks.map((row) => [row.weekKey, row]))
-    return volumeWeeks.map(
+    // Use calendar weeks so gaps stay visible even when no sets were logged.
+    return lastNIsoWeeks([], RECENT_WEEKS).map(
       (week) =>
         byKey.get(week.weekKey) ?? {
           weekKey: week.weekKey,
@@ -279,7 +250,7 @@ export function StatsScreen() {
           secondary: {},
         },
     )
-  }, [setCountWeeks, volumeWeeks])
+  }, [setCountWeeks])
 
   const summary = useMemo(() => {
     const now = new Date()
@@ -513,108 +484,6 @@ export function StatsScreen() {
               </p>
             </>
           )}
-        </section>
-
-        <section className="space-y-3">
-          <h2 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] px-1">
-            Weekly volume per muscle
-          </h2>
-          <div className="card overflow-x-auto">
-            {volumeWeeks.length === 0 || tableMuscles.length === 0 ? (
-              <p className="text-sm text-[var(--color-fg-faint)] p-4 text-center">
-                No data.
-              </p>
-            ) : (
-              <table className="w-full text-sm border-collapse">
-                <caption className="sr-only">
-                  Weekly lifting volume in pound-repetitions by muscle group
-                </caption>
-                <thead>
-                  <tr>
-                    <th className="sticky left-0 z-10 bg-[var(--color-surface)] text-left text-[11px] font-bold uppercase tracking-wider text-[var(--color-fg-faint)] py-2 pl-3 pr-2">
-                      Muscle
-                    </th>
-                    {volumeWeeks.map((w) => (
-                      <th
-                        key={w.weekKey}
-                        className="nums text-right text-[11px] font-bold uppercase tracking-wider text-[var(--color-fg-faint)] py-2 px-3 whitespace-nowrap"
-                      >
-                        {format(w.weekStart, 'M/d')}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {tableMuscles.map((m) => (
-                    <tr key={m} className="border-t border-[var(--color-border)]">
-                      <th
-                        scope="row"
-                        className="sticky left-0 z-10 bg-[var(--color-surface)] text-left font-normal py-2 pl-3 pr-2 whitespace-nowrap"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <span
-                            aria-hidden
-                            className="w-2 h-2 rounded-full flex-shrink-0"
-                            style={{ background: MUSCLE_COLORS[m] }}
-                          />
-                          {MUSCLE_LABEL[m]}
-                        </span>
-                      </th>
-                      {volumeWeeks.map((w) => {
-                        const v = w.values[m] ?? 0
-                        return (
-                          <td
-                            key={w.weekKey}
-                            className="nums text-right py-2 px-3"
-                          >
-                            {v > 0 ? (
-                              fmtVolume(v)
-                            ) : (
-                              <span className="text-[var(--color-fg-faint)]">
-                                –
-                              </span>
-                            )}
-                          </td>
-                        )
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  {/* Not the sum of the rows above. Adding the muscle rows
-                      would count a compound lift's tonnage once for its primary
-                      mover and again at 50% for every secondary. */}
-                  <tr className="border-t border-[var(--color-border)]">
-                    <th
-                      scope="row"
-                      className="sticky left-0 z-10 bg-[var(--color-surface)] text-left font-semibold py-2 pl-3 pr-2 whitespace-nowrap"
-                    >
-                      Total lifted
-                    </th>
-                    {tonnageWeeks.map((row, index) => (
-                      <td
-                        key={volumeWeeks[index].weekKey}
-                        className="nums text-right py-2 px-3 font-semibold"
-                      >
-                        {fmtVolume(row?.tonnage ?? 0)}
-                      </td>
-                    ))}
-                  </tr>
-                </tfoot>
-              </table>
-            )}
-          </div>
-          <p className="text-[11px] text-[var(--color-fg-faint)] px-1">
-            Volume in lb·reps. Splitting a lift&rsquo;s pound-reps 100% to the
-            primary mover and 50% to each secondary is bookkeeping, not a
-            measured stimulus: there is no validated equivalence between a
-            weighted pound-rep figure and muscle growth. Rows overlap;
-            &ldquo;Total lifted&rdquo; counts each set once and is not the sum
-            of the rows above. Tonnage is not a cross-exercise score of muscle
-            growth.
-            {tonnageWeeks.some((row) => (row?.excludedSets ?? 0) > 0) &&
-              ' Sets recorded per dumbbell, as a machine setting, as assistance, or as added bodyweight are excluded, because those numbers are not a total weight lifted.'}
-          </p>
         </section>
 
         <section className="space-y-3">
