@@ -223,13 +223,11 @@ class ClaimValidationTests(unittest.TestCase):
         claim = bridge.validate_claim(claim_envelope(None))
         self.assertIsNotNone(claim)
         assert claim is not None
-        self.assertEqual(claim.effort, "high")
-        self.assertEqual(bridge.DEFAULT_EFFORT, "high")
+        self.assertEqual(claim.effort, "xhigh")
+        self.assertEqual(bridge.DEFAULT_EFFORT, "xhigh")
 
     def test_legacy_queued_efforts_still_run_unchanged(self) -> None:
-        # A job queued by an older client before the default switched is not
-        # stranded, and it runs at exactly the effort it asked for. `gpt-6-astra`
-        # advertises all three, so nothing is remapped.
+        self.assertEqual(bridge.LEGACY_DEFAULT_EFFORTS, {"medium", "high"})
         for legacy in sorted(bridge.LEGACY_DEFAULT_EFFORTS):
             with self.subTest(effort=legacy):
                 claim = bridge.validate_claim(claim_envelope(legacy))
@@ -237,11 +235,11 @@ class ClaimValidationTests(unittest.TestCase):
                 assert claim is not None
                 self.assertEqual(claim.effort, legacy)
 
-    def test_high_effort_is_accepted(self) -> None:
-        claim = bridge.validate_claim(claim_envelope("high"))
+    def test_xhigh_effort_is_accepted(self) -> None:
+        claim = bridge.validate_claim(claim_envelope("xhigh"))
         self.assertIsNotNone(claim)
         assert claim is not None
-        self.assertEqual(claim.effort, "high")
+        self.assertEqual(claim.effort, "xhigh")
 
     def test_unknown_effort_is_rejected(self) -> None:
         with self.assertRaises(bridge.ConfigError):
@@ -271,12 +269,59 @@ class ThreadConfigurationTests(unittest.TestCase):
 
     def test_thread_configuration_names_the_current_model(self) -> None:
         params = self.build_client()._thread_configuration()
-        self.assertEqual(params["model"], "gpt-6-astra")
+        self.assertEqual(params["model"], "gpt-6.3-astra")
         self.assertEqual(params["baseInstructions"], "base instructions")
         # Tool-free operation is unchanged by the model switch.
         self.assertEqual(params["approvalPolicy"], "never")
         self.assertEqual(params["sandbox"], "read-only")
         self.assertFalse(params["config"]["tools"]["web_search"])
+        self.assertFalse(params["config"]["features"]["view_image"])
+        self.assertNotIn("view_image", params["config"]["tools"])
+
+    def test_image_viewing_is_disabled_with_the_supported_cli_flag(self) -> None:
+        client = self.build_client()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            client.config = dataclasses.replace(
+                client.config, isolated_cwd=root / "cwd", log_dir=root / "logs"
+            )
+            with mock.patch.object(
+                bridge.subprocess, "Popen", side_effect=OSError("test launch")
+            ) as launch:
+                with self.assertRaisesRegex(OSError, "test launch"):
+                    client.start()
+            command = launch.call_args.args[0]
+            self.assertIn(("--disable", "view_image"), list(zip(command, command[1:])))
+            self.assertNotIn("tools.view_image=false", command)
+
+    def test_doctor_requires_xhigh_on_the_selected_model(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(bridge, "validate_files", return_value=("prompt", {})),
+            mock.patch.object(bridge, "resolve_codex_binary", return_value=Path("codex")),
+            mock.patch.object(bridge.subprocess, "run", return_value=mock.Mock(stdout="codex")),
+            mock.patch.object(bridge, "AppServerClient") as client,
+            mock.patch.object(bridge.os, "umask"),
+            mock.patch("builtins.print"),
+        ):
+            root = Path(directory)
+            config = dataclasses.replace(
+                bridge.Config.from_env(), state_dir=root, log_dir=root, isolated_cwd=root
+            )
+            app = client.return_value
+            app.account.return_value = {"account": {"type": "chatgpt"}}
+            selected = {"id": "gpt-6.3-astra", "supportedReasoningEfforts": [
+                {"reasoningEffort": "high"}
+            ]}
+            app.models.return_value = [
+                {"id": "gpt-6-astra", "supportedReasoningEfforts": [
+                    {"reasoningEffort": "xhigh"}
+                ]},
+                selected,
+            ]
+            self.assertEqual(bridge.doctor(config), bridge.EXIT_CONFIG)
+            selected["supportedReasoningEfforts"].append({"reasoningEffort": "xhigh"})
+            self.assertEqual(bridge.doctor(config), bridge.EXIT_OK)
 
     def test_start_and_resume_send_the_same_configuration(self) -> None:
         client = self.build_client()
@@ -291,7 +336,7 @@ class ThreadConfigurationTests(unittest.TestCase):
         client.resume_thread("thread-1")
         self.assertEqual([item[0] for item in seen], ["thread/start", "thread/resume"])
         for _, params in seen:
-            self.assertEqual(params["model"], "gpt-6-astra")
+            self.assertEqual(params["model"], "gpt-6.3-astra")
         self.assertEqual(seen[1][1]["threadId"], "thread-1")
 
     def test_a_turn_runs_the_effort_the_job_requested(self) -> None:
@@ -314,7 +359,7 @@ class ThreadConfigurationTests(unittest.TestCase):
                         output_schema={"type": "object"},
                         on_wait=lambda: None,
                     )
-                self.assertEqual(captured["model"], "gpt-6-astra")
+                self.assertEqual(captured["model"], "gpt-6.3-astra")
                 # Executed exactly as requested: never remapped to the default.
                 self.assertEqual(captured["effort"], effort)
 

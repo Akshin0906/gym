@@ -1,20 +1,29 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { liveQuery } from 'dexie'
 import { CloudOff } from 'lucide-react'
+import { AccessibleDialog } from './AccessibleDialog'
 import { getLocalSyncState } from '../db/repositories/syncState'
 import type { LocalSyncState } from '../db/types'
 import {
   CoachReservationActiveError,
+  SnapshotHistoryConflictError,
   isCloudConfigured,
   subscribeCloudSyncStatus,
 } from '../lib/cloud'
 
 const SYNC_GRACE_MS = 15 * 60 * 1000
 const reservationMessage = new CoachReservationActiveError().message
+const snapshotConflictMessage = new SnapshotHistoryConflictError().message
 const refreshEvents = ['online', 'offline', 'storage', 'focus'] as const
 
-export function CloudSyncNotice() {
+// One subscription drives both the compact header status and the warning
+// below it. A healthy local-only workout doesn't need a warning card.
+export function CloudSyncNotice({
+  renderHeader,
+}: {
+  renderHeader?: (deviceStatus: ReactNode) => ReactNode
+}) {
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
@@ -28,7 +37,11 @@ export function CloudSyncNotice() {
         return
       }
       if (!isCloudConfigured()) {
-        setMessage(state.pendingSince != null ? 'Pair this device to sync your changes.' : null)
+        setMessage(state.pendingSince != null ? 'local' : null)
+        return
+      }
+      if (state.lastSyncError === snapshotConflictMessage) {
+        setMessage(snapshotConflictMessage)
         return
       }
       if (
@@ -86,7 +99,58 @@ export function CloudSyncNotice() {
     }
   }, [])
 
-  if (!message) return null
+  const deviceStatus = message === 'local' ? <LocalDeviceStatus /> : null
+  return (
+    <>
+      {renderHeader ? renderHeader(deviceStatus) : deviceStatus}
+      {message && message !== 'local' && (
+        <div className="max-w-md mx-auto px-3.5 pt-4">
+          <SyncWarning message={message} />
+        </div>
+      )}
+    </>
+  )
+}
+
+function LocalDeviceStatus() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
+        className="flex items-center min-h-11 gap-1.5 px-1 text-[var(--color-fg-dim)]"
+      >
+        <CloudOff size={15} aria-hidden="true" />
+        <span className="text-xs font-medium">On this device only</span>
+      </button>
+      <AccessibleDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        labelledBy="device-status-title"
+        describedBy="device-status-description"
+        overlayClassName="items-center justify-center px-4"
+        className="card w-full max-w-sm space-y-3 p-5"
+      >
+        <h2 id="device-status-title" className="font-bold text-lg">On this device only</h2>
+        <p id="device-status-description" className="text-sm text-[var(--color-fg-dim)]">
+          Pair this device in Settings to sync your workouts.
+        </p>
+        <div className="flex gap-2">
+          <Link to="/settings" className="btn-primary flex-1" onClick={() => setOpen(false)}>
+            Open Settings
+          </Link>
+          <button type="button" className="btn-ghost" onClick={() => setOpen(false)}>
+            Close
+          </button>
+        </div>
+      </AccessibleDialog>
+    </>
+  )
+}
+
+function SyncWarning({ message }: { message: string }) {
   return (
     <aside className="card-tight p-4 flex items-start gap-3" role="status">
       <CloudOff

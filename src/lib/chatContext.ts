@@ -19,6 +19,7 @@ import type {
   WorkoutSession,
 } from '../db/types'
 import type { CoachActionStateHashes } from './chatTypes'
+import { sanitizeBriefingSections } from './briefingFields'
 
 interface CoachContextExercise {
   id: string
@@ -573,7 +574,7 @@ export async function buildLiveCoachContext(
           briefingDate: rows.latestBriefing.briefingDate,
           headline: rows.latestBriefing.headline,
           mode: rows.latestBriefing.mode,
-          sections: rows.latestBriefing.sections,
+          sections: sanitizeBriefingSections(rows.latestBriefing.sections),
           model: rows.latestBriefing.model,
         }
       : null,

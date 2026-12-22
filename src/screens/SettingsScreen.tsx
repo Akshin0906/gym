@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
-  Activity,
   AlertCircle,
   Brain,
   CheckCircle2,
   ChevronRight,
   Cloud,
-  Copy,
   Download,
   Link as LinkIcon,
   Loader2,
@@ -29,6 +27,7 @@ import {
 import { ReleaseSection } from '../components/ReleaseSection'
 import {
   cancelCloudSnapshotRestore,
+  downloadCloudRestoreBackup,
   fetchCloudUpdates,
   getCloudAuthStatus,
   getCloudSyncStatus,
@@ -51,22 +50,6 @@ import {
   type PersistStatus,
   type StorageUsage,
 } from '../lib/storage'
-import {
-  beginOuraAuth,
-  clearOuraToken,
-  consumeOuraAuthRedirect,
-  getDailyActivity,
-  getDailyReadiness,
-  getDailySleep,
-  getOuraClientId,
-  getOuraToken,
-  getPersonalInfo,
-  isOuraTokenExpired,
-  ouraRedirectUri,
-  setOuraClientId,
-  ymd,
-  type OuraPersonalInfo,
-} from '../lib/oura'
 import { useActiveWorkout } from '../store/activeWorkout'
 import { useTimer } from '../store/timer'
 
@@ -204,8 +187,6 @@ export function SettingsScreen() {
         {error && <ErrorAlert message={error} />}
 
         <StorageSection />
-
-        <OuraSection />
 
         <ReleaseSection />
 
@@ -478,6 +459,8 @@ function CloudRestoreControl({
   onRestored: (message: string) => void
 }) {
   const [preview, setPreview] = useState<CloudRestorePreview | null>(null)
+  const [backupStarted, setBackupStarted] = useState(false)
+  const [backupSaved, setBackupSaved] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mounted = useRef(false)
@@ -496,6 +479,8 @@ function CloudRestoreControl({
 
   async function reviewSnapshot() {
     setError(null)
+    setBackupStarted(false)
+    setBackupSaved(false)
     setBusy(true)
     try {
       const snapshot = await prepareCloudSnapshotRestore()
@@ -519,13 +504,23 @@ function CloudRestoreControl({
     setPreview(null)
   }
 
+  function saveDeviceBackup(snapshot: CloudRestorePreview) {
+    try {
+      downloadCloudRestoreBackup(snapshot)
+      setBackupStarted(true)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   async function confirmRestore() {
     const snapshot = awaitingConfirmation.current
     if (!snapshot) return
     awaitingConfirmation.current = null
     setBusy(true)
     try {
-      await restoreCloudSnapshot(snapshot)
+      await restoreCloudSnapshot(snapshot, { deviceBackupSaved: backupSaved })
       useActiveWorkout.getState().setActiveSession(null)
       useTimer.getState().stop()
       if (mounted.current) onRestored('Cloud snapshot restored to this device.')
@@ -550,7 +545,7 @@ function CloudRestoreControl({
         <Download size={16} />
         {busy && !preview ? 'Loading cloud snapshot…' : 'Restore from cloud'}
       </button>
-      {error && <ErrorAlert message={error} />}
+      {error && !preview && <ErrorAlert message={error} />}
       {preview && (
         <AccessibleDialog
           open
@@ -591,10 +586,31 @@ function CloudRestoreControl({
             ) : (
               <p>Restoring replaces the workout data on this device with this snapshot.</p>
             )}
-            {preview.hasUnsyncedChanges && (
+            {preview.unpublishedCoachChanges > 0 ? (
+              <p>
+                This device has {preview.unpublishedCoachChanges === 1 ? 'a Coach change' : 'Coach changes'} waiting
+                to publish. Restoring will cancel publication and use the cloud workouts on this device.
+                Save a backup to keep your local workouts and Coach changes.
+              </p>
+            ) : preview.hasUnsyncedChanges && (
               <p className="font-semibold">Any local changes waiting to sync will be lost.</p>
             )}
           </div>
+          {preview.unpublishedCoachChanges > 0 && (
+            <div className="space-y-3">
+              <button type="button" className="btn-secondary w-full" disabled={busy} onClick={() => saveDeviceBackup(preview)}>
+                <Download size={16} /> Save device backup
+              </button>
+              {backupStarted && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={backupSaved} disabled={busy}
+                    onChange={(event) => setBackupSaved(event.target.checked)} />
+                  I saved the backup file.
+                </label>
+              )}
+            </div>
+          )}
+          {error && <ErrorAlert message={error} />}
           <div className="flex gap-2">
             <button
               type="button"
@@ -608,9 +624,9 @@ function CloudRestoreControl({
               type="button"
               className="btn-primary flex-1"
               onClick={() => void confirmRestore()}
-              disabled={busy}
+              disabled={busy || (preview.unpublishedCoachChanges > 0 && !backupSaved)}
             >
-              {busy ? 'Restoring…' : preview.localDataPresent ? 'Replace local data' : 'Restore snapshot'}
+              {busy ? 'Restoring…' : preview.unpublishedCoachChanges > 0 ? 'Use cloud copy' : preview.localDataPresent ? 'Replace local data' : 'Restore snapshot'}
             </button>
           </div>
         </AccessibleDialog>
@@ -769,326 +785,5 @@ function StorageSection() {
         </>
       )}
     </section>
-  )
-}
-
-function OuraSection() {
-  const [clientIdInput, setClientIdInput] = useState('')
-  const [clientId, setClientId] = useState<string | null>(() => getOuraClientId())
-  const [connected, setConnected] = useState(
-    () => !!getOuraToken() && !isOuraTokenExpired(),
-  )
-  const [info, setInfo] = useState<OuraPersonalInfo | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [testResult, setTestResult] = useState<string | null>(null)
-
-  // Handle OAuth redirect callback (runs once on mount).
-  useEffect(() => {
-    const result = consumeOuraAuthRedirect()
-    if (!result) return
-    if (result.ok) {
-      setConnected(true)
-    } else if (result.error) {
-      setError(result.error)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!connected) return
-    let cancelled = false
-    void getPersonalInfo()
-      .then((res) => {
-        if (!cancelled) setInfo(res)
-      })
-      .catch((err) => {
-        if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err))
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [connected])
-
-  function handleSaveClientId() {
-    const id = clientIdInput.trim()
-    if (!id) return
-    setOuraClientId(id)
-    setClientId(id)
-    setClientIdInput('')
-  }
-
-  function handleConnect() {
-    if (!clientId) return
-    setError(null)
-    beginOuraAuth(clientId)
-  }
-
-  async function handleCopyRedirectUri() {
-    try {
-      await navigator.clipboard.writeText(ouraRedirectUri())
-    } catch {
-      // user can still read & copy manually
-    }
-  }
-
-  async function handleTest() {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    setTestResult(null)
-    try {
-      const end = new Date()
-      const start = new Date()
-      start.setDate(start.getDate() - 6)
-      const [sleep, readiness, activity] = await Promise.all([
-        getDailySleep(ymd(start), ymd(end)),
-        getDailyReadiness(ymd(start), ymd(end)),
-        getDailyActivity(ymd(start), ymd(end)),
-      ])
-      const lastSleep = sleep[sleep.length - 1]
-      const lastReadiness = readiness[readiness.length - 1]
-      const lastActivity = activity[activity.length - 1]
-      const lines = [
-        `${sleep.length} sleep · ${readiness.length} readiness · ${activity.length} activity`,
-      ]
-      if (lastSleep)
-        lines.push(`Last sleep score (${lastSleep.day}): ${lastSleep.score ?? '—'}`)
-      if (lastReadiness)
-        lines.push(
-          `Last readiness (${lastReadiness.day}): ${lastReadiness.score ?? '—'}`,
-        )
-      if (lastActivity)
-        lines.push(
-          `Last steps (${lastActivity.day}): ${lastActivity.steps ?? '—'}`,
-        )
-      setTestResult(lines.join('\n'))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  function handleDisconnect() {
-    clearOuraToken()
-    setConnected(false)
-    setInfo(null)
-    setTestResult(null)
-    setError(null)
-  }
-
-  function handleResetSetup() {
-    if (!confirm('Forget the Oura Client ID? You’ll need to paste it again to reconnect.')) return
-    clearOuraToken()
-    setOuraClientId(null)
-    setClientId(null)
-    setConnected(false)
-    setInfo(null)
-    setTestResult(null)
-    setError(null)
-  }
-
-  // Three discrete UI states; render one per branch instead of nesting ternaries.
-  let body: React.ReactNode
-  if (connected) {
-    body = (
-      <ConnectedBody
-        info={info}
-        busy={busy}
-        testResult={testResult}
-        onTest={() => void handleTest()}
-        onDisconnect={handleDisconnect}
-      />
-    )
-  } else if (clientId) {
-    body = (
-      <ReadyToConnectBody
-        busy={busy}
-        onConnect={handleConnect}
-        onReset={handleResetSetup}
-      />
-    )
-  } else {
-    body = (
-      <SetupBody
-        clientIdInput={clientIdInput}
-        onChangeInput={setClientIdInput}
-        onSave={handleSaveClientId}
-        onCopyRedirect={() => void handleCopyRedirectUri()}
-      />
-    )
-  }
-
-  return (
-    <section className="space-y-3 pt-4 border-t border-[var(--color-border)]">
-      <h2 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] px-1">
-        Oura
-      </h2>
-      {body}
-      {error && <ErrorAlert message={error} />}
-    </section>
-  )
-}
-
-function SetupBody({
-  clientIdInput,
-  onChangeInput,
-  onSave,
-  onCopyRedirect,
-}: {
-  clientIdInput: string
-  onChangeInput: (s: string) => void
-  onSave: () => void
-  onCopyRedirect: () => void
-}) {
-  return (
-    <>
-      <p className="text-sm text-[var(--color-fg-dim)]">
-        Pull sleep, readiness, and activity from your Oura ring. First,
-        register an OAuth app at{' '}
-        <span className="text-[var(--color-fg)]">cloud.ouraring.com</span> → API
-        Applications. Use this exact redirect URI:
-      </p>
-      <button
-        type="button"
-        onClick={onCopyRedirect}
-        className="card-tight w-full px-3 py-2.5 flex items-center gap-2 text-xs text-left font-mono hover:bg-[var(--color-surface-2)]"
-      >
-        <span className="flex-1 truncate text-[var(--color-fg)]">
-          {ouraRedirectUri()}
-        </span>
-        <Copy size={14} className="shrink-0 text-[var(--color-fg-faint)]" />
-      </button>
-      <p className="text-sm text-[var(--color-fg-dim)]">
-        Then paste the Client ID from your app below.
-      </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          onSave()
-        }}
-        className="space-y-2"
-      >
-        <label htmlFor="oura-client-id" className="sr-only">
-          Oura Client ID
-        </label>
-        <input
-          id="oura-client-id"
-          type="text"
-          autoComplete="off"
-          value={clientIdInput}
-          onChange={(e) => onChangeInput(e.target.value)}
-          placeholder="Client ID"
-          className="field font-mono"
-        />
-        <button
-          type="submit"
-          disabled={!clientIdInput.trim()}
-          className="btn-secondary w-full py-2.5 text-sm"
-        >
-          Save Client ID
-        </button>
-      </form>
-    </>
-  )
-}
-
-function ReadyToConnectBody({
-  busy,
-  onConnect,
-  onReset,
-}: {
-  busy: boolean
-  onConnect: () => void
-  onReset: () => void
-}) {
-  return (
-    <>
-      <p className="text-sm text-[var(--color-fg-dim)]">
-        Client ID saved. Tap connect to authorize on Oura — you’ll bounce out,
-        approve, and come back.
-      </p>
-      <button
-        type="button"
-        onClick={onConnect}
-        disabled={busy}
-        className="btn-primary w-full py-3 text-base"
-      >
-        <LinkIcon size={18} strokeWidth={2.25} />
-        Connect Oura
-      </button>
-      <button
-        type="button"
-        onClick={onReset}
-        className="btn-ghost text-xs w-full justify-center"
-      >
-        Reset setup
-      </button>
-    </>
-  )
-}
-
-function ConnectedBody({
-  info,
-  busy,
-  testResult,
-  onTest,
-  onDisconnect,
-}: {
-  info: OuraPersonalInfo | null
-  busy: boolean
-  testResult: string | null
-  onTest: () => void
-  onDisconnect: () => void
-}) {
-  return (
-    <>
-      <div className="card-tight px-3 py-2.5">
-        <div className="flex items-center gap-2 text-sm">
-          <Activity
-            size={16}
-            className="text-[var(--color-accent)] shrink-0"
-          />
-          <span className="font-semibold flex-1 truncate">
-            {info?.email ?? 'Connected'}
-          </span>
-        </div>
-        {info && (info.age || info.biological_sex) && (
-          <div className="text-xs text-[var(--color-fg-faint)] mt-1 nums">
-            {[info.age && `age ${info.age}`, info.biological_sex]
-              .filter(Boolean)
-              .join(' · ')}
-          </div>
-        )}
-      </div>
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={onTest}
-          disabled={busy}
-          className="btn-secondary flex-1 text-sm"
-        >
-          {busy ? (
-            <Loader2 size={14} className="animate-spin" />
-          ) : (
-            <Download size={14} />
-          )}
-          Pull last 7 days
-        </button>
-        <button
-          type="button"
-          onClick={onDisconnect}
-          className="btn-ghost text-sm"
-        >
-          <Unlink size={14} /> Disconnect
-        </button>
-      </div>
-      {testResult && (
-        <pre className="card-tight px-3 py-2 text-xs text-[var(--color-fg-dim)] whitespace-pre-wrap font-mono">
-          {testResult}
-        </pre>
-      )}
-    </>
   )
 }

@@ -2,7 +2,7 @@
 
 > **Status:** This is the original product brief retained as a design-history
 > artifact. The implemented application has expanded to include a version-checked
-> cloud mirror, Oura recovery data, AI Memory, and a confirmation-gated Coach.
+> cloud mirror, training briefings, AI Memory, and a confirmation-gated Coach.
 > [README.md](README.md) and the source code are the current references.
 
 ## 1. Overview

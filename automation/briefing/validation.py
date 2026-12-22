@@ -13,20 +13,18 @@ from .constants import (
     BRIEFING_EVIDENCE_PACKET_VERSION,
     BRIEFING_HEADLINE_MAX,
     BRIEFING_REASON_MAX,
-    BRIEFING_RECOVERY_MAX,
     BRIEFING_TODAYS_CALL_MAX,
     BRIEFING_TREND_MAX,
     BRIEFING_WATCH_OUT_MAX,
     EVIDENCE_GUIDE_VERSION,
     MAX_SAFE_INTEGER,
+    MODEL_SYNC_WARNING_MARKERS,
     MODEL_WATCH_OUT_MAX,
     MODES,
     PACIFIC,
     PROMPT_VERSION,
-    RECOVERY_DIAGNOSTIC_FIELDS,
-    RECOVERY_FRESHNESS_POLICY,
-    RECOVERY_STATUSES,
     RUNNER_VERSION,
+    SNAPSHOT_WARNING_AFTER,
     VALIDATOR_COMPATIBILITY_VERSION,
 )
 from .primitives import (
@@ -42,17 +40,46 @@ from .models import (
     ModelInputBundle,
     SnapshotFacts,
 )
-from .recovery import (
-    is_model_sync_warning,
-    parse_recovery_day,
-    recovery_status_diagnostics,
-    trusted_recovery_fingerprint,
-    trusted_recovery_summary,
-    trusted_snapshot_warning,
-    valid_recovery_fingerprint,
-)
 from .evidence import build_model_input_bundle
 from .memory import candidate_prompt_source_projection
+
+def briefing_matches_current_contract(
+    briefing: dict[str, Any],
+    *,
+    prompt_hash: str,
+    model: str,
+    reasoning_effort: str,
+) -> bool:
+    input_summary = briefing.get("inputSummary")
+    if not isinstance(input_summary, dict):
+        return False
+    return all(
+        (
+            input_summary.get("runnerVersion") == RUNNER_VERSION,
+            input_summary.get("validatorCompatibilityVersion")
+            == VALIDATOR_COMPATIBILITY_VERSION,
+            input_summary.get("promptVersion") == PROMPT_VERSION,
+            input_summary.get("promptHash") == prompt_hash,
+            input_summary.get("packetSchemaVersion")
+            == BRIEFING_EVIDENCE_PACKET_VERSION,
+            input_summary.get("model") == model,
+            input_summary.get("modelReasoningEffort") == reasoning_effort,
+        )
+    )
+
+def trusted_snapshot_warning(facts: SnapshotFacts, generated_at: int) -> str | None:
+    generated = dt.datetime.fromtimestamp(generated_at / 1000.0, dt.timezone.utc)
+    snapshot = dt.datetime.fromtimestamp(facts.updated_at / 1000.0, dt.timezone.utc)
+    if generated - snapshot <= SNAPSHOT_WARNING_AFTER:
+        return None
+    return (
+        f"Data last synced {facts.updated_date.isoformat()}; if you trained since then, "
+        "open the app to sync before relying on this."
+    )
+
+def is_model_sync_warning(value: str) -> bool:
+    normalized = " ".join(value.lower().split())
+    return any(marker in normalized for marker in MODEL_SYNC_WARNING_MARKERS)
 
 def validate_snapshot(body: Any, today: dt.date) -> SnapshotFacts:
     envelope = require_object(body, "snapshot response")
@@ -220,7 +247,6 @@ def validate_model_output(
     *,
     facts: SnapshotFacts,
     memory_body: Any,
-    recovery: dict[str, Any],
     today: str,
     run_id: str,
     prompt_hash: str,
@@ -240,7 +266,6 @@ def validate_model_output(
     bundle = input_bundle or build_model_input_bundle(
         facts=facts,
         memory_body=memory_body,
-        recovery=recovery,
         today=today,
     )
     plan = bundle.memory_candidate_plan
@@ -428,7 +453,7 @@ def validate_model_output(
     if mode == "light" and not support_set.intersection(
         bundle.light_adverse_evidence_ids
     ):
-        raise ConfigError("light mode requires actual adverse non-wearable evidence")
+        raise ConfigError("light mode requires actual adverse evidence")
     if mode == "push":
         if bundle.push_blocking_evidence_ids:
             raise ConfigError("push mode is blocked by retained adverse evidence")
@@ -511,10 +536,6 @@ def validate_model_output(
     sections = require_object(briefing.get("sections"), "briefing.sections")
     if set(sections) != {"todaysCall", "why", "trainingTrend", "watchOuts"}:
         raise ConfigError("briefing.sections has an invalid shape")
-    recovery_status = recovery.get("status")
-    if recovery_status not in RECOVERY_STATUSES:
-        raise ConfigError("Trusted recovery status is invalid")
-    recovery_fingerprint = trusted_recovery_fingerprint(recovery)
     why = list(
         dict.fromkeys(
             string_list(sections.get("why"), "briefing.sections.why", maximum=2)
@@ -545,11 +566,6 @@ def validate_model_output(
         )
         for index, item in enumerate(model_watch_outs)
     ]
-    expected_recovery_summary = require_bounded_string(
-        trusted_recovery_summary(recovery),
-        "trusted recovery summary",
-        BRIEFING_RECOVERY_MAX,
-    )
     snapshot_warning = trusted_snapshot_warning(facts, generated_timestamp)
     watch_outs = [
         item
@@ -563,13 +579,6 @@ def validate_model_output(
         (item["completedAt"] for item in facts.completed_workouts),
         default=None,
     )
-    observed_candidates = []
-    for key in ("latestReadiness", "latestSleep"):
-        record = recovery.get(key)
-        if isinstance(record, dict) and isinstance(record.get("observedAt"), str):
-            observed_candidates.append(record["observedAt"])
-    recovery_diagnostics = recovery_status_diagnostics(recovery)
-
     trusted_packet_metrics = dict(bundle.telemetry)
     if packet_telemetry is not None:
         prompt_bytes = packet_telemetry.get("promptBytes")
@@ -647,8 +656,6 @@ def validate_model_output(
                 BRIEFING_TODAYS_CALL_MAX,
             ),
             "why": why,
-            "recoveryStatus": recovery_status,
-            "ouraRecovery": expected_recovery_summary,
             "trainingTrend": require_bounded_string(
                 sections.get("trainingTrend"),
                 "briefing.sections.trainingTrend",
@@ -669,23 +676,9 @@ def validate_model_output(
             "latestCompletedWorkoutAt": latest_completed,
             "workoutCount": len(facts.completed_workouts),
             "loggedSetCount": len(facts.logged_sets),
-            "usedOura": recovery_status == "fresh",
             "memoryItemCount": len(existing_items) + len(new_items),
             "newMemoryItemCount": len(new_items),
             "deferredMemoryItemIds": deferred_memory_item_ids,
-            "recoveryStatus": recovery_status,
-            "recoveryFingerprint": recovery_fingerprint,
-            "recoveryFreshnessPolicy": recovery_diagnostics[
-                "recoveryFreshnessPolicy"
-            ],
-            "recoveryEvaluationDate": recovery_diagnostics[
-                "recoveryEvaluationDate"
-            ],
-            "recoveryReadinessDay": recovery_diagnostics[
-                "recoveryReadinessDay"
-            ],
-            "recoverySleepDay": recovery_diagnostics["recoverySleepDay"],
-            "ouraObservedAt": max(observed_candidates) if observed_candidates else None,
             "runId": run_id,
             "runnerVersion": RUNNER_VERSION,
             "validatorCompatibilityVersion": VALIDATOR_COMPATIBILITY_VERSION,
@@ -708,18 +701,6 @@ def validate_model_output(
             "date": today,
             "snapshotUpdatedAt": facts.updated_at,
             "expectedMemoryRevision": expected_memory_revision,
-            "recoveryStatus": recovery_status,
-            "recoveryFingerprint": recovery_fingerprint,
-            "recoveryFreshnessPolicy": recovery_diagnostics[
-                "recoveryFreshnessPolicy"
-            ],
-            "recoveryEvaluationDate": recovery_diagnostics[
-                "recoveryEvaluationDate"
-            ],
-            "recoveryReadinessDay": recovery_diagnostics[
-                "recoveryReadinessDay"
-            ],
-            "recoverySleepDay": recovery_diagnostics["recoverySleepDay"],
             "newMemoryItemIds": [item["id"] for item in new_items],
             "runId": run_id,
             "runnerVersion": RUNNER_VERSION,
@@ -742,7 +723,6 @@ def validate_spool(
     prompt_hash: str,
     model: str,
     reasoning_effort: str,
-    recovery_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     spool = require_object(raw, "spool")
     if set(spool) != {"briefing", "memory", "manifest"}:
@@ -752,12 +732,6 @@ def validate_spool(
         "date",
         "snapshotUpdatedAt",
         "expectedMemoryRevision",
-        "recoveryStatus",
-        "recoveryFingerprint",
-        "recoveryFreshnessPolicy",
-        "recoveryEvaluationDate",
-        "recoveryReadinessDay",
-        "recoverySleepDay",
         "newMemoryItemIds",
         "runId",
         "runnerVersion",
@@ -811,27 +785,6 @@ def validate_spool(
         raise ConfigError("Spool model does not match the configured model")
     if manifest.get("reasoningEffort") != reasoning_effort:
         raise ConfigError("Spool reasoning effort does not match the configured effort")
-    if manifest.get("recoveryStatus") not in RECOVERY_STATUSES:
-        raise ConfigError("Spool recovery status is invalid")
-    manifest_recovery_fingerprint = manifest.get("recoveryFingerprint")
-    if not valid_recovery_fingerprint(manifest_recovery_fingerprint):
-        raise ConfigError("Spool recovery fingerprint is invalid")
-    if (
-        recovery_fingerprint is not None
-        and manifest_recovery_fingerprint != recovery_fingerprint
-    ):
-        raise ConfigError("Spool recovery fingerprint does not match current recovery")
-    if manifest.get("recoveryFreshnessPolicy") != RECOVERY_FRESHNESS_POLICY:
-        raise ConfigError("Spool recovery freshness policy is incompatible")
-    recovery_evaluation_date = manifest.get("recoveryEvaluationDate")
-    if recovery_evaluation_date != spool_date:
-        raise ConfigError("Spool recovery evaluation date is incompatible")
-    for field in ("recoveryReadinessDay", "recoverySleepDay"):
-        value = manifest.get(field)
-        if value is not None:
-            parsed_recovery_day = parse_recovery_day(value)
-            if parsed_recovery_day is None or parsed_recovery_day > parsed_date:
-                raise ConfigError(f"Spool {field} is invalid")
     briefing = require_object(spool.get("briefing"), "spool.briefing")
     memory = require_object(spool.get("memory"), "spool.memory")
     if briefing.get("snapshotUpdatedAt") != manifest_snapshot:
@@ -875,12 +828,8 @@ def validate_spool(
         raise ConfigError("Spool briefing model is incompatible")
     if input_summary.get("modelReasoningEffort") != reasoning_effort:
         raise ConfigError("Spool briefing reasoning effort is incompatible")
-    for field in RECOVERY_DIAGNOSTIC_FIELDS:
-        if input_summary.get(field) != manifest.get(field):
-            raise ConfigError("Spool recovery diagnostics do not match its briefing")
-    if input_summary.get("recoveryFingerprint") != manifest_recovery_fingerprint:
-        raise ConfigError("Spool recovery fingerprint does not match its briefing")
     sections = require_object(briefing.get("sections"), "spool.briefing.sections")
-    if sections.get("recoveryStatus") != manifest.get("recoveryStatus"):
-        raise ConfigError("Spool recovery status does not match its presentation")
+    required = {"todaysCall", "why", "trainingTrend", "watchOuts"}
+    if set(sections) not in (required, required | {"modeReasonLabel"}):
+        raise ConfigError("Spool briefing sections have an invalid shape")
     return spool

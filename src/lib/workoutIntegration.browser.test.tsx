@@ -66,8 +66,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 // A local stand-in for the Pages/D1 snapshot endpoint. Never touches a real
-// service: it holds one in-memory version counter and echoes it back, which is
-// all the compare-and-swap path needs.
+// service. Reads return the payload and version from the last accepted write.
 function installCloudStub(): CloudStub {
   const state: CloudStub = {
     updatedAt: 0,
@@ -84,7 +83,7 @@ function installCloudStub(): CloudStub {
       if (url === '/api/cloud/snapshot' && method === 'GET') {
         return state.updatedAt === 0
           ? jsonResponse({ error: 'snapshot_not_found' }, 404)
-          : jsonResponse({ snapshot: { updatedAt: state.updatedAt } })
+          : jsonResponse({ snapshot: { updatedAt: state.updatedAt, payload: state.bodies.at(-1) } })
       }
       if (url === '/api/cloud/snapshot' && method === 'PUT') {
         state.puts += 1
@@ -155,8 +154,10 @@ describe('workout reload and resume', () => {
     const resumable = await getResumableSession()
     expect(resumable?.id).toBe(sessionId)
     const sets = await getSetsForSession(sessionId)
-    expect(sets.map((s) => s.setNumber)).toEqual([1, 2])
-    expect(sets.map((s) => s.reps)).toEqual([13, 12])
+    // Both writes can share a millisecond. Verify the persisted set order by
+    // its stored number, independent of the tie order in the time index.
+    expect(sets.map((s) => [s.setNumber, s.reps]).sort(([a], [b]) => a - b))
+      .toEqual([[1, 13], [2, 12]])
   })
 })
 
@@ -286,15 +287,19 @@ describe('backup restore', () => {
     await endSession(sessionId)
     const backup = await buildExportPayload()
 
+    // After saving the file the user changes a set and syncs this device.
+    const setId = backup.data.loggedSets[0].id
+    await updateSet(setId, { reps: 8 })
     const cloud = installCloudStub()
     await syncPendingLocalChanges()
     expect(await hasPendingLocalChanges()).toBe(false)
 
-    // Wipe and restore, the way Settings does.
-    await Promise.all(db.tables.map((table) => table.clear()))
+    // Settings imports the file over the existing dataset and retains its
+    // last acknowledged cloud version as the base for this replacement.
     const result = await importPayload(JSON.stringify(backup))
 
     expect(result.imported.loggedSets).toBe(1)
+    expect((await db.loggedSets.get(setId))?.reps).toBe(13)
     expect(result.renamedExerciseCount).toBe(0)
     expect((await db.workoutSessions.get(sessionId))?.completedAt).toBeTypeOf(
       'number',

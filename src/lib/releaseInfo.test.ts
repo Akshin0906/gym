@@ -20,7 +20,6 @@ function briefing(inputSummary: unknown, createdAt = 1_000): DailyBriefing {
     sections: {
       todaysCall: 'Run the session as written.',
       why: [],
-      ouraRecovery: '',
       trainingTrend: '',
       watchOuts: [],
     },

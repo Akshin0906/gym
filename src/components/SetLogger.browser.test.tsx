@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { db } from '../db/schema'
+import { buildExportPayload } from '../db/repositories/exportImport'
 import { createCustomExercise } from '../db/repositories/exercises'
 import { logSet, recordPreWorkoutCheckIn } from '../db/repositories/sessions'
 import type { LoadConvention, LoggedSet } from '../db/types'
@@ -61,6 +62,112 @@ beforeEach(async () => {
 })
 
 describe('SetLogger (browser)', () => {
+  it.each(['Single-Arm Dumbbell Row', 'Concentration Curl'])(
+    'labels grouped reps per arm for the stock %s using the frozen workout count',
+    async (name) => {
+      const exerciseId = await seed('per_dumbbell')
+      const existingSet: LoggedSet = {
+        id: 'earlier-set', exerciseId, workoutSessionId: SESSION_ID,
+        setNumber: 1, weightLbs: 20, reps: 8, rpe: null, loggedAt: 1000,
+        loadConvention: 'per_dumbbell', dumbbellCount: 1,
+      }
+      render(
+        <SetLogger
+          sessionId={SESSION_ID}
+          exerciseId={exerciseId}
+          exercise={{ name, isCustom: false, measurement: { loadConvention: 'per_dumbbell', dumbbellCount: 1 } }}
+          snapshot={{ loadConvention: 'per_dumbbell', dumbbellCount: 2 }}
+          existingSets={[existingSet]}
+          previousSets={[]}
+          defaultRestSeconds={75}
+          onChange={vi.fn()}
+        />,
+      )
+      expect(screen.getByLabelText('Reps per arm')).toBeTruthy()
+      expect(screen.getByText(/enter the weight of one dumbbell.*log both arms as one set/i)).toBeTruthy()
+      await userEvent.click(screen.getByRole('button', { name: 'Edit set' }))
+      const olderSet = within(screen.getByRole('listitem'))
+      expect(olderSet.getByLabelText('Reps')).toBeTruthy()
+      expect(olderSet.getByText(/log a separate set for each arm/i)).toBeTruthy()
+    },
+  )
+
+  it('reads the frozen plan when editing a historical row recorded without its own unit or count', async () => {
+    const exerciseId = await seed('per_dumbbell')
+    const planOnly: LoggedSet = {
+      id: 'plan-only', workoutSessionId: SESSION_ID, exerciseId, setNumber: 1,
+      weightLbs: 30, reps: 10, rpe: null, loggedAt: 1000,
+    }
+    render(
+      <SetLogger
+        sessionId={SESSION_ID}
+        exerciseId={exerciseId}
+        exercise={{ name: 'Concentration Curl', isCustom: false }}
+        snapshot={{ loadConvention: 'per_dumbbell', dumbbellCount: 2 }}
+        existingSets={[planOnly]}
+        previousSets={[]}
+        defaultRestSeconds={75}
+        onChange={vi.fn()}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Edit set' }))
+    const editor = within(screen.getByRole('listitem'))
+    expect(editor.getByLabelText('Reps per arm')).toBeTruthy()
+    expect(editor.getByLabelText('Weight per dumbbell in pounds')).toBeTruthy()
+  })
+
+  it('saves and exports a zero assistance load for an edited plan-only row', async () => {
+    const exerciseId = await seed('assistance')
+    const planOnly: LoggedSet = {
+      id: 'plan-only', workoutSessionId: SESSION_ID, exerciseId, setNumber: 1,
+      weightLbs: 30, reps: 10, rpe: null, loggedAt: Date.now(),
+    }
+    await db.loggedSets.add(planOnly)
+    render(
+      <SetLogger
+        sessionId={SESSION_ID}
+        exerciseId={exerciseId}
+        snapshot={{ loadConvention: 'assistance' }}
+        existingSets={[planOnly]}
+        previousSets={[]}
+        defaultRestSeconds={75}
+        onChange={vi.fn()}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Edit set' }))
+    const editor = within(screen.getByRole('listitem'))
+    const weight = editor.getByLabelText('Assistance weight in pounds')
+    await userEvent.clear(weight)
+    await userEvent.type(weight, '0')
+    await userEvent.click(editor.getByRole('button', { name: 'Save' }))
+    await waitFor(async () => {
+      const exported = (await buildExportPayload()).data.loggedSets[0]
+      expect(exported).toMatchObject({ id: planOnly.id, weightLbs: 0, loadConvention: 'assistance' })
+    })
+  })
+
+  it.each([
+    { name: 'Dumbbell Bench Press', isCustom: false },
+    { name: 'Concentration Curl', isCustom: true },
+  ])('keeps the ordinary reps label for $name (custom: $isCustom)', async (exercise) => {
+    const exerciseId = await seed('per_dumbbell')
+    render(
+      <SetLogger
+        sessionId={SESSION_ID}
+        exerciseId={exerciseId}
+        exercise={exercise}
+        snapshot={{ loadConvention: 'per_dumbbell', dumbbellCount: 2 }}
+        existingSets={[]}
+        previousSets={[]}
+        defaultRestSeconds={75}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('Reps')).toBeTruthy()
+    expect(screen.queryByLabelText('Reps per arm')).toBeNull()
+    expect(screen.getByText(/log the pair as one set/i)).toBeTruthy()
+  })
+
   it('edits a set without changing its classification', async () => {
     const exerciseId = await seed()
     const logged = await logSet({
@@ -177,7 +284,7 @@ describe('SetLogger (browser)', () => {
         existingSets={[]}
         previousSets={[]}
         defaultRestSeconds={75}
-        loadConvention="assistance"
+        snapshot={{ loadConvention: 'assistance' }}
         onChange={vi.fn()}
       />,
     )
@@ -209,7 +316,7 @@ describe('SetLogger (browser)', () => {
         existingSets={await currentSets(exerciseId)}
         previousSets={[]}
         defaultRestSeconds={75}
-        loadConvention="assistance"
+        snapshot={{ loadConvention: 'assistance' }}
         onChange={vi.fn()}
       />,
     )
@@ -230,12 +337,11 @@ describe('SetLogger (browser)', () => {
     })
   })
 
-  it('labels the edit field from the row, not the current session plan', async () => {
-    // A legacy row keeps its own reading even inside a session whose plan has
-    // since been given a convention.
+  it('keeps an explicitly recorded unknown unit when the session plan has a different unit', async () => {
     const exerciseId = await seed('machine_setting')
     await db.loggedSets.add({
       id: 'legacy',
+      loadConvention: 'unknown',
       workoutSessionId: SESSION_ID,
       exerciseId,
       setNumber: 1,
@@ -252,7 +358,7 @@ describe('SetLogger (browser)', () => {
         existingSets={await currentSets(exerciseId)}
         previousSets={[]}
         defaultRestSeconds={75}
-        loadConvention="machine_setting"
+        snapshot={{ loadConvention: 'machine_setting' }}
         onChange={vi.fn()}
       />,
     )
@@ -289,7 +395,7 @@ describe('SetLogger (browser)', () => {
         existingSets={[]}
         previousSets={previous}
         defaultRestSeconds={75}
-        loadConvention="total"
+        snapshot={{ loadConvention: 'total' }}
         onChange={vi.fn()}
       />,
     )
@@ -327,7 +433,7 @@ describe('SetLogger (browser)', () => {
         existingSets={[]}
         previousSets={previous}
         defaultRestSeconds={75}
-        loadConvention="total"
+        snapshot={{ loadConvention: 'total' }}
         onChange={vi.fn()}
       />,
     )
@@ -377,7 +483,7 @@ describe('SetLogger (browser)', () => {
         existingSets={[]}
         previousSets={previous}
         defaultRestSeconds={75}
-        loadConvention="total"
+        snapshot={{ loadConvention: 'total' }}
         onChange={vi.fn()}
       />,
     )
@@ -414,7 +520,7 @@ describe('SetLogger (browser)', () => {
         existingSets={[]}
         previousSets={previous}
         defaultRestSeconds={75}
-        loadConvention="total"
+        snapshot={{ loadConvention: 'total' }}
         onChange={vi.fn()}
       />,
     )

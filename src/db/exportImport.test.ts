@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, LOCAL_ONLY_TABLE_NAMES } from './schema'
+import { getLatestDailyBriefing } from './repositories/dailyBriefings'
+import { buildLiveCoachContext } from '../lib/chatContext'
 import {
   assertExportTableCoverage,
   buildExportPayload,
@@ -66,7 +68,6 @@ function briefing(date: string): DailyBriefing {
     sections: {
       todaysCall: 'Train chest',
       why: ['fresh'],
-      ouraRecovery: 'Recovery data unavailable.',
       trainingTrend: 'Training is on track.',
       watchOuts: [],
     },
@@ -469,6 +470,50 @@ describe('export/import round-trip', () => {
     expect(restored[0].headline).toBe('Push the bench')
     expect(await db.exercises.count()).toBe(1)
     expect(await db.programs.count()).toBe(1)
+  })
+
+  it('keeps training and release details from older cached briefings and backups', async () => {
+    const current = {
+      ...briefing('2026-06-01'),
+      inputSummary: {
+        latestCompletedWorkoutAt: 1,
+        runnerVersion: '3.10',
+        supportingEvidenceIds: ['subjective-state:abc'],
+        contradictingEvidenceIds: ['work:def'],
+      },
+    }
+    const legacy = {
+      ...current,
+      sections: {
+        ...current.sections,
+        ouraRecovery: 'Older wearable data',
+        recoveryStatus: 'fresh',
+      },
+      inputSummary: {
+        ...current.inputSummary,
+        usedOura: true,
+        ouraObservedAt: 1,
+        recoveryStatus: 'fresh',
+        recoveryFingerprint: 'old',
+        recoveryFreshnessPolicy: 'old',
+        recoveryEvaluationDate: '2026-06-01',
+        recoveryReadinessDay: '2026-06-01',
+        recoverySleepDay: '2026-06-01',
+        supportingEvidenceIds: ['recovery:old', 'subjective-state:abc'],
+        contradictingEvidenceIds: ['work:def', 'recovery:old'],
+      },
+    }
+    await db.dailyBriefings.add(legacy)
+    expect(await getLatestDailyBriefing()).toEqual(current)
+    const { context } = await buildLiveCoachContext()
+    expect(context.latestBriefing?.sections).toEqual(current.sections)
+
+    const payload = await buildExportPayload()
+    expect(payload.data.dailyBriefings).toEqual([current])
+    // An older backup still contains those fields on disk.
+    payload.data.dailyBriefings = [legacy]
+    await importPayload(JSON.stringify(payload))
+    expect(await db.dailyBriefings.toArray()).toEqual([current])
   })
 
   it('round-trips an export from a file that predates dailyBriefings (v2)', async () => {

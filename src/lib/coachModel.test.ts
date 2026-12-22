@@ -1,5 +1,6 @@
+/** @vitest-environment jsdom */
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   COACH_MODEL,
@@ -12,16 +13,14 @@ import { CoachComposer } from '../components/CoachComposer'
 
 describe('coach model and effort', () => {
   it('composes new messages at the product default', () => {
-    expect(COACH_REQUEST_REASONING_EFFORT).toBe('high')
-    expect(COACH_MODEL).toBe('gpt-6-astra')
+    expect(COACH_REQUEST_REASONING_EFFORT).toBe('xhigh')
+    expect(COACH_MODEL).toBe('gpt-6.3-astra')
   })
 
   it('keeps historical efforts readable', () => {
-    // `medium` and `xhigh` were the defaults of the previous bridge. History is
-    // not rewritten, and a transcript row carrying one still renders.
-    for (const effort of ['medium', 'high', 'xhigh']) {
+    for (const effort of ['medium', 'high', 'xhigh'] as const) {
       expect(isCoachReasoningEffort(effort)).toBe(true)
-      expect(COACH_REASONING_EFFORT_LABELS[effort as 'high']).toBeTruthy()
+      expect(COACH_REASONING_EFFORT_LABELS[effort]).toBeTruthy()
     }
     expect(isCoachReasoningEffort('ultra')).toBe(false)
     expect(isCoachReasoningEffort(null)).toBe(false)
@@ -60,9 +59,9 @@ describe('coach model and effort', () => {
     ])
   })
 
-  it('sends the single supported effort from the composer', async () => {
+  it('shows the selected model and sends extra high reasoning from the composer', async () => {
     const onSend = vi.fn().mockResolvedValue(undefined)
-    const html = renderToStaticMarkup(
+    render(
       createElement(CoachComposer, {
         hasActiveWorkout: false,
         disabled: false,
@@ -70,9 +69,11 @@ describe('coach model and effort', () => {
         onDraftChange: vi.fn(),
       }),
     )
-    // The effort is presented rather than chosen, so the user can see what
-    // their message will run at.
-    expect(html).toContain('High reasoning')
-    expect(html).toContain(COACH_MODEL)
+    expect(screen.getByText('Extra high reasoning')).toBeTruthy()
+    expect(screen.getByText('gpt-6.3-astra')).toBeTruthy()
+    const input = screen.getByRole('textbox', { name: 'Message Coach' })
+    fireEvent.change(input, { target: { value: 'Plan a workout' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('Plan a workout', 'xhigh'))
   })
 })

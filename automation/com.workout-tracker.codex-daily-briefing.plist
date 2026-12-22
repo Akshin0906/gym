@@ -27,8 +27,6 @@
     <string>__RUNTIME_ROOT__/current</string>
     <key>WORKOUT_ENV_FILE</key>
     <string>__RUNTIME_ROOT__/credentials.env</string>
-    <key>WORKOUT_OURA_ROOT</key>
-    <string>__RUNTIME_ROOT__/oura-codex-health</string>
     <key>WORKOUT_CODEX_HOME</key>
     <string>__RUNTIME_ROOT__/codex-home</string>
     <key>WORKOUT_CODEX_MODEL</key>

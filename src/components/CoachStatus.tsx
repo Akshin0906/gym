@@ -5,9 +5,11 @@ import type { CoachLiveContext } from '../lib/chatContext'
 export function CoachStatus({
   remote,
   context,
+  loading,
 }: {
   remote: CoachConversationState | null
   context: CoachLiveContext | null
+  loading: boolean
 }) {
   const active = context?.activeWorkout ?? null
   const setCount =
@@ -45,8 +47,8 @@ export function CoachStatus({
           border: '1px solid var(--color-border)',
         }}
       >
-        {online ? <Wifi size={12} /> : <WifiOff size={12} />}
-        {online ? 'Coach online' : 'Coach offline'}
+        {remote ? (online ? <Wifi size={12} /> : <WifiOff size={12} />) : <CircleAlert size={12} />}
+        {remote ? (online ? 'Coach online' : 'Coach offline') : loading ? 'Checking Coach…' : 'Coach status unavailable'}
       </span>
       {working && (
         <span className="shrink-0 inline-flex items-center gap-1.5 text-[11px] text-[var(--color-fg-dim)]">

@@ -12,6 +12,23 @@
 
 export type PersistStatus = 'persisted' | 'transient' | 'unsupported'
 
+// Remove only the credentials and redirect state owned by the retired client.
+// Retrying at startup is harmless if a browser previously blocked storage.
+export function clearLegacyWearableCredentials(): void {
+  for (const key of [
+    'workout-tracker:ouraToken',
+    'workout-tracker:ouraTokenExpiresAt',
+    'workout-tracker:ouraClientId',
+    'workout-tracker:ouraOAuthState',
+  ]) {
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // Storage access may be disabled. The app can still start.
+    }
+  }
+}
+
 function hasStorageManager(): boolean {
   return (
     typeof navigator !== 'undefined' &&

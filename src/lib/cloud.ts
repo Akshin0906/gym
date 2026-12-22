@@ -1,5 +1,7 @@
 import {
-  assertPendingReceiptsRestorable,
+  assertImportByteLength,
+  downloadExport,
+  unpublishedCoachReceipts,
   buildExportPayload,
   buildExportPayloadAtRevision,
   MAX_IMPORT_ROWS_PER_TABLE,
@@ -9,6 +11,7 @@ import {
   type CloudRestoreTarget,
   type ExportPayload,
 } from '../db/repositories/exportImport'
+import { recoverUnpublishedCoachProposals } from './chatApi'
 import { beginSnapshotReview, SnapshotReviewActiveError, withSnapshotUploadLock } from './cloudSnapshotLock'
 import { upsertDailyBriefing } from '../db/repositories/dailyBriefings'
 import { mergeCodexCloudMemory } from '../db/repositories/aiMemory'
@@ -25,6 +28,8 @@ import {
   recordSyncSuccess,
   subscribeLocalMutations,
 } from '../db/repositories/syncState'
+import { SNAPSHOT_PROTOCOL_HEADER, SNAPSHOT_PROTOCOL_VERSION } from './snapshotProtocol'
+import { sanitizeBriefingInputSummary } from './briefingFields'
 import type { LocalSyncState, SyncFence } from '../db/types'
 import { BRIEFING_MODE_REASONS } from '../db/types'
 import type {
@@ -34,7 +39,6 @@ import type {
   DailyBriefing,
   DailyBriefingSections,
   RecommendationMode,
-  RecoveryStatus,
 } from '../db/types'
 
 const STATUS_KEY = 'workout-tracker:cloudSyncStatus'
@@ -445,17 +449,10 @@ function parseSections(raw: unknown): DailyBriefingSections {
     return {
       todaysCall: '',
       why: [],
-      ouraRecovery: '',
       trainingTrend: '',
       watchOuts: [],
     }
   }
-  const recoveryStatus =
-    raw.recoveryStatus === 'fresh' ||
-    raw.recoveryStatus === 'stale' ||
-    raw.recoveryStatus === 'unavailable'
-      ? (raw.recoveryStatus as RecoveryStatus)
-      : undefined
   // Unknown or absent stays absent: an older briefing simply does not carry
   // this, and a value the app does not recognize is not rendered as one.
   const modeReasonLabel = (
@@ -466,8 +463,6 @@ function parseSections(raw: unknown): DailyBriefingSections {
   return {
     todaysCall: stringOrEmpty(raw.todaysCall),
     why: stringArray(raw.why),
-    ...(recoveryStatus ? { recoveryStatus } : {}),
-    ouraRecovery: stringOrEmpty(raw.ouraRecovery),
     trainingTrend: stringOrEmpty(raw.trainingTrend),
     watchOuts: stringArray(raw.watchOuts),
     ...(modeReasonLabel ? { modeReasonLabel } : {}),
@@ -497,8 +492,7 @@ function parseBriefing(raw: unknown): DailyBriefing {
     mode,
     sections: parseSections(raw.sections),
     model: stringOrEmpty(raw.model) || 'codex',
-    inputSummary:
-      raw.inputSummary === undefined ? null : (raw.inputSummary as unknown),
+    inputSummary: sanitizeBriefingInputSummary(raw.inputSummary ?? null),
   }
 }
 
@@ -614,6 +608,7 @@ export interface CloudRestorePreview {
   localWorkoutCount: number
   localDataPresent: boolean
   hasUnsyncedChanges: boolean
+  unpublishedCoachChanges: number
 }
 
 let restoreReview: {
@@ -622,6 +617,8 @@ let restoreReview: {
   target: CloudRestoreTarget
   release: () => void
   confirming: boolean
+  deviceBackup?: ExportPayload
+  downloadStarted: boolean
 } | null = null
 
 export async function prepareCloudSnapshotRestore(): Promise<CloudRestorePreview> {
@@ -640,7 +637,19 @@ export async function prepareCloudSnapshotRestore(): Promise<CloudRestorePreview
     ) {
       throw new Error('Device data or pairing changed. Review the cloud copy again.')
     }
-    assertPendingReceiptsRestorable(local.receipts, payload.data.chatActionReceipts)
+    const missing = unpublishedCoachReceipts(local.receipts, payload.data.chatActionReceipts)
+    // Prepare the file before showing the dialog so the phone can start the
+    // download directly from the user's tap. Normal restores need no export.
+    let deviceBackup: ExportPayload | undefined
+    if (missing.length > 0) {
+      const captured = await buildExportPayloadAtRevision()
+      if (!fenceMatches(state, captured.fence) || captured.capturedRevision !== state.localRevision ||
+          JSON.stringify(captured.payload.data.chatActionReceipts) !== JSON.stringify(local.receipts)) {
+        throw new Error('Device data or pairing changed. Review the cloud copy again.')
+      }
+      deviceBackup = validatePayload(captured.payload, MAX_IMPORT_ROWS_PER_TABLE)
+      assertImportByteLength(new TextEncoder().encode(JSON.stringify(deviceBackup, null, 2)).byteLength)
+    }
     const preview = {
       updatedAt: remote.updatedAt,
       workoutCount: payload.data.workoutSessions.length,
@@ -648,6 +657,7 @@ export async function prepareCloudSnapshotRestore(): Promise<CloudRestorePreview
       programCount: payload.data.programs.length,
       localWorkoutCount: local.workouts,
       localDataPresent: local.personalData,
+      unpublishedCoachChanges: missing.length,
       hasUnsyncedChanges: state.pendingSince != null ||
         (state.pendingSince === undefined && state.localRevision > state.syncedRevision) ||
         (state.localRevision === 0 && hasPendingCloudSnapshotSync()),
@@ -657,11 +667,14 @@ export async function prepareCloudSnapshotRestore(): Promise<CloudRestorePreview
       payload,
       release,
       confirming: false,
+      deviceBackup,
+      downloadStarted: false,
       target: {
         authEpoch: state.authEpoch,
         datasetEpoch: state.datasetEpoch,
         localRevision: local.state.localRevision,
         cloudUpdatedAt: remote.updatedAt,
+        recoveredReceipts: missing,
       },
     }
     return preview
@@ -677,10 +690,25 @@ export function cancelCloudSnapshotRestore(preview: CloudRestorePreview): void {
   restoreReview = null
 }
 
-export async function restoreCloudSnapshot(preview: CloudRestorePreview): Promise<void> {
+export function downloadCloudRestoreBackup(preview: CloudRestorePreview): void {
+  const review = restoreReview
+  if (!review || review.preview !== preview || review.confirming || !review.deviceBackup) {
+    throw new Error('Review the cloud copy again before saving a backup.')
+  }
+  downloadExport(review.deviceBackup)
+  review.downloadStarted = true
+}
+
+export async function restoreCloudSnapshot(
+  preview: CloudRestorePreview,
+  options?: { deviceBackupSaved: boolean },
+): Promise<void> {
   const review = restoreReview
   if (!review || review.preview !== preview || review.confirming) {
     throw new Error('Review the cloud copy again before restoring.')
+  }
+  if (review.deviceBackup && (!review.downloadStarted || !options?.deviceBackupSaved)) {
+    throw new Error('Save the device backup and confirm that you have the file before restoring.')
   }
   review.confirming = true
   try {
@@ -689,6 +717,19 @@ export async function restoreCloudSnapshot(preview: CloudRestorePreview): Promis
       throw new Error('The cloud copy changed. Review the latest copy before restoring.')
     }
     if (!isCloudConfigured()) throw new CloudAuthLostError()
+    const missing = review.target.recoveredReceipts ?? []
+    if (missing.length) {
+      const { state, receipts } = await readLocalRestoreInfo()
+      if (!fenceMatches(state, review.target) || state.localRevision !== review.target.localRevision ||
+          JSON.stringify(unpublishedCoachReceipts(receipts, review.payload.data.chatActionReceipts)) !== JSON.stringify(missing)) {
+        throw new Error('Device data or pairing changed. Review the cloud copy again.')
+      }
+      await recoverUnpublishedCoachProposals(missing.map((row) => row.proposalId), review.target.cloudUpdatedAt)
+      // Once the reservation is released a different device may publish.
+      if (await currentSnapshotUpdatedAt(review.target) !== review.target.cloudUpdatedAt) {
+        throw new Error('The cloud copy changed during recovery. Review the latest copy before restoring.')
+      }
+    }
     const pending = readPendingCloudSnapshot()
     await restoreSnapshotPayload(review.payload, review.target)
     clearPendingCloudSnapshot(pending)
@@ -755,6 +796,45 @@ async function responseErrorCode(res: Response): Promise<string | null> {
   }
 }
 
+const SNAPSHOT_HISTORY_CONFLICT = 'The cloud copy changed on another device. Export this device’s data to keep any local changes, then use Restore from cloud in Settings.'
+
+export class SnapshotHistoryConflictError extends Error {
+  constructor() {
+    super(SNAPSHOT_HISTORY_CONFLICT)
+    this.name = 'SnapshotHistoryConflictError'
+  }
+}
+
+// A PUT can commit before its response is lost. Only adopt the new version
+// when its entire serialized dataset matches the captured local revision.
+// Exports read rows in primary-key order and the server keeps the row shapes.
+async function acknowledgeMatchingSnapshot(
+  remote: { updatedAt: number; payload: unknown },
+  local: Awaited<ReturnType<typeof buildExportPayloadAtRevision>>,
+): Promise<void> {
+  const payload = remote.payload
+  if (!isObject(payload) || payload.schemaVersion !== local.payload.schemaVersion ||
+      JSON.stringify(payload.data) !== JSON.stringify(local.payload.data)) {
+    throw new SnapshotHistoryConflictError()
+  }
+  const recorded = await recordSyncSuccess({
+    capturedRevision: local.capturedRevision,
+    fence: local.fence,
+    cloudUpdatedAt: remote.updatedAt,
+  })
+  if (!recorded.applied) throw new Error('Device data or pairing changed. Sync again.')
+}
+
+// Called while the Coach reservation already fences other writers and before
+// creating a local action receipt, so a known conflict can release cleanly.
+export async function assertCoachSnapshotBase(): Promise<void> {
+  const local = await buildExportPayloadAtRevision()
+  const remote = await readCloudSnapshot(local.fence)
+  if (remote && remote.updatedAt !== local.baseUpdatedAt) {
+    await acknowledgeMatchingSnapshot(remote, local)
+  }
+}
+
 export async function uploadCloudSnapshot(
   trigger: CloudSnapshotTrigger,
 ): Promise<{ updatedAt: number }> {
@@ -777,20 +857,43 @@ async function putCloudSnapshot(
       // Re-read the identity on every attempt: a retry after a version
       // conflict is a fresh operation and must be judged on current state.
       const versionFence = await readSyncFence()
-      const baseUpdatedAt = await currentSnapshotUpdatedAt(versionFence)
-      if (createOnly && baseUpdatedAt !== null) {
-        return { updatedAt: baseUpdatedAt, alreadyExists: true }
+      const remote = await readCloudSnapshot(versionFence)
+      if (createOnly && remote) return { updatedAt: remote.updatedAt, alreadyExists: true }
+      const local = await buildExportPayloadAtRevision()
+      const { payload, capturedRevision, fence, baseUpdatedAt } = local
+      if (versionFence.datasetEpoch !== fence.datasetEpoch || versionFence.authEpoch !== fence.authEpoch) {
+        throw new Error('Device data or pairing changed. Sync again.')
       }
-      const { payload, capturedRevision, fence } =
-        await buildExportPayloadAtRevision()
+      if (remote && remote.updatedAt !== baseUpdatedAt) {
+        try {
+          await acknowledgeMatchingSnapshot(remote, local)
+        } catch (error) {
+          if (!(error instanceof SnapshotHistoryConflictError) || trigger !== 'chat_action_applied' ||
+              !payload.data.chatActionReceipts?.length) throw error
+          // The Coach PUT may have succeeded just before its response was lost.
+          // Prove each pending action independently of subsequent workout edits.
+          // Its caller can now finalize those actions. The device's full
+          // snapshot still has the original base and stays pending.
+          const current = await readLocalRestoreInfo()
+          if (!fenceMatches(current.state, fence) || current.state.localRevision !== capturedRevision) throw error
+          const proofs = validatePayload(remote.payload, MAX_IMPORT_ROWS_PER_TABLE).data.chatActionReceipts
+          const pendingReceipts = unpublishedCoachReceipts(current.receipts, [])
+          if (!pendingReceipts.length || unpublishedCoachReceipts(pendingReceipts, proofs).length > 0) throw error
+          return { updatedAt: remote.updatedAt }
+        }
+        clearPendingCloudSnapshot(pending)
+        saveStatus({ lastSnapshotUpdatedAt: remote.updatedAt, lastSnapshotError: null })
+        return { updatedAt: remote.updatedAt }
+      }
       const res = await fetch('/api/cloud/snapshot', {
         method: 'PUT',
         credentials: 'include',
         headers: {
           'content-type': 'application/json',
           'X-Source-Device': 'phone',
+          [SNAPSHOT_PROTOCOL_HEADER]: SNAPSHOT_PROTOCOL_VERSION,
           'X-Snapshot-Base-Updated-At':
-            baseUpdatedAt === null ? 'none' : String(baseUpdatedAt),
+            remote === null ? 'none' : String(baseUpdatedAt),
           ...(trigger === 'chat_action_applied'
             ? {
                 'X-Coach-Protocol': 'proposal-reservation-v1',
@@ -824,16 +927,10 @@ async function putCloudSnapshot(
       }
       const body: unknown = await res.json()
       const snapshot = isObject(body) ? body.snapshot : null
-      const updatedAt =
-        isObject(snapshot) && typeof snapshot.updatedAt === 'number'
-          ? snapshot.updatedAt
-          : Date.now()
-      saveStatus({
-        lastSnapshotUploadAt: Date.now(),
-        lastSnapshotUpdatedAt: updatedAt,
-        lastSnapshotTrigger: trigger,
-        lastSnapshotError: null,
-      })
+      const updatedAt = isObject(snapshot) ? snapshot.updatedAt : null
+      if (typeof updatedAt !== 'number' || !Number.isSafeInteger(updatedAt) || updatedAt < 0) {
+        throw new Error('Cloud upload returned an invalid snapshot version. Retry sync.')
+      }
       // Durable watermark: only the revision actually contained in the payload
       // the mirror accepted is marked synced, and only if the dataset and the
       // session it was captured under are still the current ones. Anything
@@ -845,7 +942,15 @@ async function putCloudSnapshot(
         cloudUpdatedAt: updatedAt,
         fence,
       })
-      if (recorded.applied) clearPendingCloudSnapshot(pending)
+      if (recorded.applied) {
+        clearPendingCloudSnapshot(pending)
+        saveStatus({
+          lastSnapshotUploadAt: Date.now(),
+          lastSnapshotUpdatedAt: updatedAt,
+          lastSnapshotTrigger: trigger,
+          lastSnapshotError: null,
+        })
+      }
       return { updatedAt }
     }
     throw new Error('Cloud snapshot failed after version retries')
@@ -1184,8 +1289,9 @@ export function startLocalSyncScheduler(): () => void {
       cancel()
       return
     }
-    // Offline: the 'online' listener takes over, so stop burning timers.
-    if (offline()) {
+    // Repeating a read on an unchanged divergent history cannot resolve it.
+    // Restore, a new edit, an explicit sync or a reconnect can wake us again.
+    if (state.lastSyncError === SNAPSHOT_HISTORY_CONFLICT || offline()) {
       cancel()
       return
     }

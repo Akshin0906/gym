@@ -8,6 +8,7 @@ import {
   type CoachRequestReasoningEffort,
   type CoachTranscriptPage,
 } from './chatTypes'
+import { SNAPSHOT_PROTOCOL_HEADER, SNAPSHOT_PROTOCOL_VERSION } from './snapshotProtocol'
 
 export const COACH_TRANSCRIPT_PROTOCOL = 'proposal-reservation-v1'
 
@@ -297,6 +298,7 @@ export async function reserveCoachProposal(
     `/api/chat/proposals/${encodeURIComponent(proposalId)}/reserve`,
     {
       method: 'POST',
+      headers: { [SNAPSHOT_PROTOCOL_HEADER]: SNAPSHOT_PROTOCOL_VERSION },
       body: JSON.stringify({ expectedUpdatedAt }),
     },
   )
@@ -315,6 +317,16 @@ export async function dismissCoachProposal(
     { method: 'POST' },
   )
   return isObject(raw) ? parseProposal(raw.proposal) : null
+}
+
+export async function recoverUnpublishedCoachProposals(proposalIds: string[], snapshotUpdatedAt: number): Promise<void> {
+  const response = await jsonRequest('/api/chat/proposals/recover-unpublished', {
+    method: 'POST',
+    body: JSON.stringify({ proposalIds, snapshotUpdatedAt }),
+  })
+  if (!isObject(response) || response.recovered !== true) {
+    throw new Error('Coach recovery was not confirmed. Review the cloud copy again.')
+  }
 }
 
 export async function clearCoachConversation(): Promise<void> {

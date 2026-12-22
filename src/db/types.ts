@@ -198,7 +198,6 @@ export interface WorkoutSession {
 }
 
 export type RecommendationMode = 'push' | 'normal' | 'light' | 'deload' | 'rest'
-export type RecoveryStatus = 'fresh' | 'stale' | 'unavailable'
 
 export interface Recommendation {
   id: string
@@ -234,8 +233,6 @@ export const BRIEFING_MODE_REASONS: readonly BriefingModeReason[] = [
 export interface DailyBriefingSections {
   todaysCall: string
   why: string[]
-  recoveryStatus?: RecoveryStatus
-  ouraRecovery: string
   trainingTrend: string
   watchOuts: string[]
   modeReasonLabel?: BriefingModeReason

@@ -1,6 +1,6 @@
 # Shared training-evidence guide
 
-Curated 2026-09-08. Guide version `2026-09-08-shared-evidence-guide-v1`.
+Curated 2026-09-08. Guide version `2026-12-14-training-only-v2`.
 
 This file is appended verbatim to BOTH runtime prompts — the conversational
 Coach and the daily briefing — because neither runtime model has browsing,
@@ -41,8 +41,6 @@ disagree, the surface's contract wins.
   message is not evidence for a new one.
 - Missing, skipped, stale, pruned, or non-comparable data are **unknown**. They
   are never "average", "fine", "recovered", or proof that nothing is wrong.
-- Wearable readings are longitudinal context. They never establish readiness,
-  never diagnose, and never act as an individual training cutoff.
 
 ## Resistance training: what is reasonably well supported
 
@@ -190,15 +188,6 @@ modelling above was about counting sets, not about apportioning weighted
 pound-repetitions, and there is no validated equivalence between a share of
 tonnage and a share of stimulus. Do not describe a weighted tonnage row as
 evidence about how much a muscle was trained.
-
-## Wearable data
-
-Consumer sleep and readiness measurements carry device-dependent error, and
-their value is in longitudinal context rather than validated individual training
-cutoffs (Agostinho et al. 2026, PMID 42175611 —
-<https://pubmed.ncbi.nlm.nih.gov/42175611/>). Prefer total sleep duration over
-proprietary composite scores. The adult 7-hour figure concerns habitual health;
-one short night is not an acute training threshold.
 
 ## Safety wording
 

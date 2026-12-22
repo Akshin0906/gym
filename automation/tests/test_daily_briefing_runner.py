@@ -28,6 +28,10 @@ sys.modules[SPEC.name] = runner
 SPEC.loader.exec_module(runner)
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
+CLI_0178_SKILLS = frozenset({
+    "create-statusline", "imagegen", "match-settings-to-the-task", "openai-docs",
+    "review-agent", "skill-creator", "skill-installer",
+})
 
 
 @contextmanager
@@ -53,7 +57,6 @@ def test_config(root: Path, *, codex_home: Path | None = None) -> runner.Config:
         "WORKOUT_STATE_DIR": str(root / "state"),
         "WORKOUT_LOG_DIR": str(root / "logs"),
         "WORKOUT_ENV_FILE": str(root / "credentials.env"),
-        "WORKOUT_OURA_ROOT": str(root / "oura"),
         "WORKOUT_CODEX_HOME": str(codex_home or root / "codex-home"),
     }
     with mock.patch.dict(os.environ, values, clear=False):
@@ -85,7 +88,7 @@ def create_codex_runtime_state(
     (system / ".codex-system-skills.marker").write_text(
         "6fac8acc0c6abb7b\n", encoding="utf-8"
     )
-    for name in runner.CODEX_SYSTEM_SKILL_DIRS if skill_names is None else skill_names:
+    for name in CLI_0178_SKILLS if skill_names is None else skill_names:
         skill = system / name
         skill.mkdir()
         (skill / "SKILL.md").write_text("bundled system skill\n", encoding="utf-8")
@@ -111,55 +114,6 @@ def committed_publish_response(spool: dict, revision: int = 1) -> dict:
 
 def pacific_ms(year: int, month: int, day: int, hour: int = 0) -> int:
     return int(dt.datetime(year, month, day, hour, tzinfo=PACIFIC).timestamp() * 1000)
-
-
-def recovery_fixture(
-    now: dt.datetime,
-    status: str,
-    *,
-    readiness_score: int = 80,
-    sleep_score: int = 75,
-    sleep_hours: float = 7.0,
-) -> dict:
-    today = now.astimezone(PACIFIC).date()
-    if status == "unavailable":
-        return {
-            "generatedAt": now.isoformat(),
-            "status": "unavailable",
-            "freshnessPolicy": runner.RECOVERY_FRESHNESS_POLICY,
-            "evaluationDate": today.isoformat(),
-            "latestReadiness": None,
-            "latestSleep": None,
-        }
-    record_day = today if status == "fresh" else today - dt.timedelta(days=1)
-    observed_at = dt.datetime.combine(
-        record_day, dt.time(8), tzinfo=PACIFIC
-    ).isoformat()
-    stale = status == "stale"
-    return {
-        "generatedAt": now.isoformat(),
-        "status": status,
-        "freshnessPolicy": runner.RECOVERY_FRESHNESS_POLICY,
-        "evaluationDate": today.isoformat(),
-        "latestReadiness": {
-            "day": record_day.isoformat(),
-            "score": float(readiness_score),
-            "observedAt": observed_at,
-            "ageHours": None,
-            "freshnessBasis": "pacific_day",
-            "isStale": stale,
-        },
-        "latestSleep": {
-            "day": record_day.isoformat(),
-            "score": float(sleep_score),
-            "observedAt": observed_at,
-            "ageHours": None,
-            "freshnessBasis": "pacific_day",
-            "isStale": stale,
-            "totalSleepHours": sleep_hours,
-            "bedtimeEnd": observed_at,
-        },
-    }
 
 
 def snapshot_body(updated_at: int) -> dict:
@@ -230,7 +184,6 @@ def model_output(updated_at: int) -> dict:
 def validated_spool_fixture(
     config: runner.Config,
     now: dt.datetime,
-    recovery: dict,
 ) -> tuple[dict, int]:
     updated_at = int(now.timestamp() * 1000)
     facts = runner.validate_snapshot(snapshot_body(updated_at), now.date())
@@ -238,7 +191,6 @@ def validated_spool_fixture(
         model_output(updated_at),
         facts=facts,
         memory_body={"revision": 0, "state": None, "items": []},
-        recovery=recovery,
         today=now.date().isoformat(),
         run_id="pending-run",
         prompt_hash=runner.prompt_fingerprint(config),
@@ -346,7 +298,7 @@ class EnvTests(unittest.TestCase):
             self.assertEqual(first["CODEX_HOME"], str(codex_home.resolve()))
             self.assertEqual(second, first)
 
-    def test_codex_home_accepts_both_audited_system_skill_bundles(self) -> None:
+    def test_codex_home_accepts_audited_system_skill_bundles(self) -> None:
         for names in runner.CODEX_AUDITED_SYSTEM_SKILL_BUNDLES:
             with self.subTest(skills=sorted(names)), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
@@ -373,6 +325,26 @@ class EnvTests(unittest.TestCase):
 
                     with self.assertRaisesRegex(runner.ConfigError, "audited bundle"):
                         runner.validate_codex_home(codex_home)
+
+    def test_codex_home_accepts_only_regular_auth_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "codex-home"
+            create_codex_home(home)
+            lock = home / "auth.lock"
+            lock.touch(mode=0o600)
+            runner.validate_codex_home(home)
+
+            lock.rename(home / "other.lock")
+            with self.assertRaisesRegex(runner.ConfigError, "forbidden or unknown"):
+                runner.validate_codex_home(home)
+            (home / "other.lock").unlink()
+            lock.symlink_to(home / "auth.json")
+            with self.assertRaisesRegex(runner.ConfigError, "invalid: auth.lock"):
+                runner.validate_codex_home(home)
+            lock.unlink()
+            lock.mkdir()
+            with self.assertRaisesRegex(runner.ConfigError, "invalid: auth.lock"):
+                runner.validate_codex_home(home)
 
     def test_codex_home_accepts_only_exact_queue_database_names(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -405,10 +377,8 @@ class EnvTests(unittest.TestCase):
                 stdout_path: Path,
                 **_kwargs: object,
             ) -> int:
-                create_codex_runtime_state(
-                    codex_home,
-                    skill_names=runner.CODEX_SYSTEM_SKILL_DIRS - {"plugin-creator"},
-                )
+                create_codex_runtime_state(codex_home)
+                (codex_home / "auth.lock").touch(mode=0o600)
                 events = [
                     {"type": "thread.started", "thread_id": "thread"},
                     {
@@ -417,6 +387,7 @@ class EnvTests(unittest.TestCase):
                             "id": "startup-diagnostic",
                             "type": "error",
                             "message": runner.CODEX_CODE_MODE_HOST_DISABLED_DIAGNOSTIC,
+                            "severity": "warning",
                         },
                     },
                     {"type": "turn.started"},
@@ -507,7 +478,7 @@ class EnvTests(unittest.TestCase):
             skills_config = next(
                 value for value in configs if value.startswith("skills.config=")
             )
-            for name in runner.CODEX_SYSTEM_SKILL_DIRS:
+            for name in CLI_0178_SKILLS | {"plugin-creator"}:
                 self.assertIn(f"/.system/{name}/SKILL.md", skills_config)
             self.assertEqual(
                 skills_config.count("enabled=false"),
@@ -732,6 +703,16 @@ class CodexEventAuditTests(unittest.TestCase):
         }
         completed = {"type": "turn.completed", "usage": {}}
         cases = {
+            "unexpected-severity": [
+                {"type": "thread.started", "thread_id": "thread"},
+                {
+                    "type": "item.completed",
+                    "item": {**diagnostic_item, "severity": "error"},
+                },
+                {"type": "turn.started"},
+                answer,
+                completed,
+            ],
             "changed-message": [
                 {"type": "thread.started", "thread_id": "thread"},
                 {
@@ -1121,72 +1102,30 @@ class StatusTests(unittest.TestCase):
             self.assertNotIn("runId", status)
             self.assertNotIn("newMemoryItemCount", status)
 
-    def test_existing_briefing_preserves_recovery_diagnostics(self) -> None:
+    def test_matching_snapshot_and_contract_skip_generation(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            config = test_config(root)
+            config = test_config(Path(temp))
             config.credential_file.write_text(
                 "CLOUD_AUTOMATION_SECRET=test-secret\n", encoding="utf-8"
             )
             now = dt.datetime.now(PACIFIC)
             today = now.date().isoformat()
-            updated_at = int(now.timestamp() * 1000)
-            current_recovery = recovery_fixture(now, "fresh")
-            prior_recovery = {
-                **current_recovery,
-                "generatedAt": "prior-generation-time-is-non-material",
-            }
-            existing = {
-                "briefingDate": today,
-                "snapshotUpdatedAt": updated_at,
-                "inputSummary": {
-                    "runnerVersion": runner.RUNNER_VERSION,
-                    "validatorCompatibilityVersion": (
-                        runner.VALIDATOR_COMPATIBILITY_VERSION
-                    ),
-                    "promptVersion": runner.PROMPT_VERSION,
-                    "promptHash": runner.prompt_fingerprint(config),
-                    "packetSchemaVersion": runner.BRIEFING_EVIDENCE_PACKET_VERSION,
-                    "model": config.codex_model,
-                    "modelReasoningEffort": config.codex_effort,
-                    "recoveryStatus": "fresh",
-                    "recoveryFingerprint": runner.trusted_recovery_fingerprint(
-                        prior_recovery
-                    ),
-                    "recoveryFreshnessPolicy": runner.RECOVERY_FRESHNESS_POLICY,
-                    "recoveryEvaluationDate": today,
-                    "recoveryReadinessDay": today,
-                    "recoverySleepDay": today,
-                },
-            }
+            spool, updated_at = validated_spool_fixture(config, now)
+            existing = {**spool["briefing"], "briefingDate": today}
             cloud = mock.Mock()
             cloud.request.side_effect = [
                 (200, {"briefing": existing}),
                 (200, snapshot_body(updated_at)),
             ]
-
             with mock.patch.object(
                 runner, "CloudClient", return_value=cloud
-            ), mock.patch.object(
-                runner, "run_oura", return_value=current_recovery
-            ) as refresh:
-                result = runner.run(
-                    config, runner.parse_args(["--ignore-schedule", "--dry-run"])
-                )
-
+            ), mock.patch.object(runner, "run_bounded") as child:
+                result = runner.run(config, runner.parse_args(["--ignore-schedule"]))
             self.assertEqual(result, runner.EXIT_OK)
             status = runner.read_json(config.state_dir / "status.json")
             self.assertEqual(status["outcome"], "exists")
-            self.assertEqual(status["recoveryStatus"], "fresh")
-            self.assertEqual(
-                status["recoveryFreshnessPolicy"],
-                runner.RECOVERY_FRESHNESS_POLICY,
-            )
-            self.assertEqual(status["recoveryEvaluationDate"], today)
-            self.assertEqual(status["recoveryReadinessDay"], today)
-            self.assertEqual(status["recoverySleepDay"], today)
             self.assertEqual(status["snapshotUpdatedAt"], updated_at)
-            refresh.assert_called_once()
+            child.assert_not_called()
             self.assertEqual(
                 [call.args[:2] for call in cloud.request.call_args_list],
                 [
@@ -1195,110 +1134,46 @@ class StatusTests(unittest.TestCase):
                 ],
             )
 
-    def test_same_day_reuse_regenerates_for_material_recovery_changes(self) -> None:
-        scenarios = (
-            ("unavailable_to_fresh", "unavailable", None),
-            ("stale_to_fresh", "stale", None),
-            ("changed_fresh", "fresh", 70),
-            ("obsolete_legacy_fingerprint", "fresh", "legacy"),
-        )
-        for label, prior_status, prior_score in scenarios:
-            with self.subTest(label=label), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                config = test_config(root)
-                config.credential_file.write_text(
-                    "CLOUD_AUTOMATION_SECRET=test-secret\n", encoding="utf-8"
-                )
-                now = dt.datetime.now(PACIFIC)
-                today = now.date().isoformat()
-                updated_at = int(now.timestamp() * 1000)
-                current_recovery = recovery_fixture(now, "fresh")
-                prior_recovery = recovery_fixture(
-                    now,
-                    prior_status,
-                    readiness_score=(
-                        prior_score if isinstance(prior_score, int) else 80
-                    ),
-                )
-                prior_fingerprint = (
-                    "sanitized-recovery-v0:"
-                    + "0" * 64
-                    if prior_score == "legacy"
-                    else runner.trusted_recovery_fingerprint(prior_recovery)
-                )
-                existing = {
-                    "briefingDate": today,
-                    "snapshotUpdatedAt": updated_at,
-                    "inputSummary": {
-                        "runnerVersion": runner.RUNNER_VERSION,
-                        "validatorCompatibilityVersion": (
-                            runner.VALIDATOR_COMPATIBILITY_VERSION
-                        ),
-                        "promptVersion": runner.PROMPT_VERSION,
-                        "promptHash": runner.prompt_fingerprint(config),
-                        "packetSchemaVersion": (
-                            runner.BRIEFING_EVIDENCE_PACKET_VERSION
-                        ),
-                        "model": config.codex_model,
-                        "modelReasoningEffort": config.codex_effort,
-                        "recoveryFingerprint": prior_fingerprint,
-                    },
-                }
-                cloud = mock.Mock()
-                cloud.request.side_effect = [
-                    (200, {"briefing": existing}),
-                    (200, snapshot_body(updated_at)),
-                    (200, {"revision": 0, "state": None, "items": []}),
-                ]
+    def test_first_scheduled_run_generates_from_training_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            config = test_config(Path(temp))
+            config.credential_file.write_text(
+                "CLOUD_AUTOMATION_SECRET=test-secret\n", encoding="utf-8"
+            )
+            class Morning(dt.datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return cls(2026, 12, 14, 10, 30, tzinfo=PACIFIC).astimezone(tz)
 
-                with mock.patch.object(
-                    runner, "CloudClient", return_value=cloud
-                ), mock.patch.object(
-                    runner, "run_oura", return_value=current_recovery
-                ) as refresh, mock.patch.object(
-                    runner,
-                    "resolve_codex_binary",
-                    side_effect=RuntimeError("reached generation"),
-                ):
-                    with self.assertRaisesRegex(RuntimeError, "reached generation"):
-                        runner.run(
-                            config,
-                            runner.parse_args(["--ignore-schedule", "--dry-run"]),
-                        )
+            updated_at = int(Morning.now(PACIFIC).timestamp() * 1000)
+            cloud = mock.Mock()
+            cloud.request.side_effect = [
+                (404, {}),
+                (200, snapshot_body(updated_at)),
+                (200, {"revision": 0, "state": None, "items": []}),
+            ]
+            def generate(config, codex, run_dir, prompt):
+                self.assertTrue(run_dir.is_dir())
+                for retired in ("freshRecoveryLane", "latestSleep", "latestReadiness", "Oura"):
+                    self.assertNotIn(retired, prompt)
+                return model_output(updated_at), "codex-cli test"
 
-                refresh.assert_called_once()
-                self.assertEqual(
-                    [call.args[:2] for call in cloud.request.call_args_list],
-                    [
-                        ("GET", f"/api/cloud/briefing/{today}"),
-                        ("GET", "/api/cloud/snapshot"),
-                        ("GET", "/api/cloud/memory"),
-                    ],
-                )
+            with mock.patch.object(dt, "datetime", Morning), mock.patch.object(
+                runner, "CloudClient", return_value=cloud
+            ), mock.patch.object(runner, "resolve_codex_binary"), mock.patch.object(
+                runner, "check_codex_login"
+            ), mock.patch.object(runner, "invoke_codex", side_effect=generate), mock.patch.object(
+                runner, "run_bounded"
+            ) as child, mock.patch.object(runner, "publish_spool") as publish:
+                result = runner.run(config, runner.parse_args([]))
+            self.assertEqual(result, runner.EXIT_OK)
+            child.assert_not_called()
+            publish.assert_called_once()
+            status = runner.read_json(config.state_dir / "status.json")
+            self.assertEqual(status["outcome"], "published")
+            self.assertNotIn("recoveryStatus", status)
 
-    def test_recovery_fingerprint_ignores_generation_time_and_unknown_fields(
-        self,
-    ) -> None:
-        now = dt.datetime.now(PACIFIC)
-        first = recovery_fixture(now, "fresh")
-        second = {
-            **first,
-            "generatedAt": (now + dt.timedelta(minutes=5)).isoformat(),
-            "credentialCanary": "must-not-affect-artifacts",
-        }
-
-        self.assertEqual(
-            runner.trusted_recovery_fingerprint(first),
-            runner.trusted_recovery_fingerprint(second),
-        )
-        self.assertNotIn(
-            "must-not-affect-artifacts",
-            runner.trusted_recovery_fingerprint(second),
-        )
-
-    def test_current_spool_with_changed_recovery_is_quarantined_and_regenerated(
-        self,
-    ) -> None:
+    def test_current_spool_is_reused_without_invoking_codex(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             config = test_config(root)
@@ -1307,11 +1182,7 @@ class StatusTests(unittest.TestCase):
             )
             now = dt.datetime.now(PACIFIC)
             today = now.date().isoformat()
-            prior_recovery = recovery_fixture(now, "fresh", readiness_score=70)
-            current_recovery = recovery_fixture(now, "fresh", readiness_score=80)
-            spool, updated_at = validated_spool_fixture(
-                config, now, prior_recovery
-            )
+            spool, updated_at = validated_spool_fixture(config, now)
             spool_path = config.state_dir / "spool" / f"{today}.json"
             runner.atomic_write_json(spool_path, spool)
 
@@ -1330,152 +1201,9 @@ class StatusTests(unittest.TestCase):
                     return 200, {"revision": 0, "state": None, "items": []}
                 raise AssertionError(f"unexpected cloud request: {path}")
 
-            def refresh(*_args: object, **_kwargs: object) -> dict:
-                events.append("recovery")
-                return current_recovery
-
             cloud.request.side_effect = request
             with mock.patch.object(
                 runner, "CloudClient", return_value=cloud
-            ), mock.patch.object(
-                runner, "run_oura", side_effect=refresh
-            ), mock.patch.object(
-                runner,
-                "resolve_codex_binary",
-                side_effect=RuntimeError("reached regeneration"),
-            ):
-                with self.assertRaisesRegex(RuntimeError, "reached regeneration"):
-                    runner.run(
-                        config,
-                        runner.parse_args(["--ignore-schedule", "--dry-run"]),
-                    )
-
-            self.assertEqual(
-                events,
-                [
-                    f"/api/cloud/briefing/{today}",
-                    "/api/cloud/snapshot",
-                    "recovery",
-                    "/api/cloud/memory",
-                ],
-            )
-            self.assertFalse(spool_path.exists())
-            self.assertEqual(
-                len(list(spool_path.parent.glob(f"{today}.obsolete-*.quarantine"))),
-                1,
-            )
-
-    def test_current_spool_waits_for_stale_or_unavailable_recovery_before_grace(
-        self,
-    ) -> None:
-        for recovery_status in ("stale", "unavailable"):
-            with self.subTest(recovery_status=recovery_status), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                with mock.patch.dict(
-                    os.environ, {"WORKOUT_OURA_GRACE_HOUR": "24"}, clear=False
-                ):
-                    config = test_config(root)
-                config.credential_file.write_text(
-                    "CLOUD_AUTOMATION_SECRET=test-secret\n", encoding="utf-8"
-                )
-                now = dt.datetime.now(PACIFIC)
-                today = now.date().isoformat()
-                current_recovery = recovery_fixture(now, recovery_status)
-                spool, updated_at = validated_spool_fixture(
-                    config, now, current_recovery
-                )
-                spool_path = config.state_dir / "spool" / f"{today}.json"
-                runner.atomic_write_json(spool_path, spool)
-
-                events: list[str] = []
-                cloud = mock.Mock()
-
-                def request(
-                    _method: str, path: str, **_kwargs: object
-                ) -> tuple[int, object]:
-                    events.append(path)
-                    if path.endswith(f"/briefing/{today}"):
-                        return 404, {}
-                    if path == "/api/cloud/snapshot":
-                        return 200, snapshot_body(updated_at)
-                    if path == "/api/cloud/memory":
-                        return 200, {
-                            "revision": 0,
-                            "state": None,
-                            "items": [],
-                        }
-                    raise AssertionError(f"unexpected cloud request: {path}")
-
-                def refresh(*_args: object, **_kwargs: object) -> dict:
-                    events.append("recovery")
-                    return current_recovery
-
-                cloud.request.side_effect = request
-                with mock.patch.object(
-                    runner, "CloudClient", return_value=cloud
-                ), mock.patch.object(
-                    runner, "run_oura", side_effect=refresh
-                ), mock.patch.object(runner, "publish_spool") as publish:
-                    result = runner.run(
-                        config, runner.parse_args(["--ignore-schedule"])
-                    )
-
-                self.assertEqual(result, runner.EXIT_OK)
-                self.assertEqual(
-                    events,
-                    [
-                        f"/api/cloud/briefing/{today}",
-                        "/api/cloud/snapshot",
-                        "recovery",
-                    ],
-                )
-                publish.assert_not_called()
-                self.assertTrue(spool_path.is_file())
-                status = runner.read_json(config.state_dir / "status.json")
-                self.assertEqual(status["stage"], "waiting_for_oura")
-                self.assertEqual(status["outcome"], "waiting")
-                self.assertEqual(status["recoveryStatus"], recovery_status)
-
-    def test_current_spool_with_unchanged_fresh_recovery_is_reused(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            config = test_config(root)
-            config.credential_file.write_text(
-                "CLOUD_AUTOMATION_SECRET=test-secret\n", encoding="utf-8"
-            )
-            now = dt.datetime.now(PACIFIC)
-            today = now.date().isoformat()
-            current_recovery = recovery_fixture(now, "fresh")
-            spool, updated_at = validated_spool_fixture(
-                config, now, current_recovery
-            )
-            spool_path = config.state_dir / "spool" / f"{today}.json"
-            runner.atomic_write_json(spool_path, spool)
-
-            events: list[str] = []
-            cloud = mock.Mock()
-
-            def request(
-                _method: str, path: str, **_kwargs: object
-            ) -> tuple[int, object]:
-                events.append(path)
-                if path.endswith(f"/briefing/{today}"):
-                    return 404, {}
-                if path == "/api/cloud/snapshot":
-                    return 200, snapshot_body(updated_at)
-                if path == "/api/cloud/memory":
-                    return 200, {"revision": 0, "state": None, "items": []}
-                raise AssertionError(f"unexpected cloud request: {path}")
-
-            def refresh(*_args: object, **_kwargs: object) -> dict:
-                events.append("recovery")
-                return current_recovery
-
-            cloud.request.side_effect = request
-            with mock.patch.object(
-                runner, "CloudClient", return_value=cloud
-            ), mock.patch.object(
-                runner, "run_oura", side_effect=refresh
             ), mock.patch.object(runner, "publish_spool") as publish, mock.patch.object(
                 runner, "resolve_codex_binary"
             ) as resolve:
@@ -1489,7 +1217,6 @@ class StatusTests(unittest.TestCase):
                 [
                     f"/api/cloud/briefing/{today}",
                     "/api/cloud/snapshot",
-                    "recovery",
                     "/api/cloud/memory",
                 ],
             )
@@ -1526,11 +1253,11 @@ class StatusTests(unittest.TestCase):
                 runner, "CloudClient", return_value=cloud
             ), mock.patch.object(
                 runner,
-                "run_oura",
-                side_effect=RuntimeError("reached recovery refresh"),
+                "resolve_codex_binary",
+                side_effect=RuntimeError("reached generation"),
             ):
                 with self.assertRaisesRegex(
-                    RuntimeError, "reached recovery refresh"
+                    RuntimeError, "reached generation"
                 ):
                     runner.run(
                         config,
@@ -1542,6 +1269,7 @@ class StatusTests(unittest.TestCase):
                 [
                     ("GET", f"/api/cloud/briefing/{today}"),
                     ("GET", "/api/cloud/snapshot"),
+                    ("GET", "/api/cloud/memory"),
                 ],
             )
 
@@ -1600,11 +1328,11 @@ class StatusTests(unittest.TestCase):
                     runner, "CloudClient", return_value=cloud
                 ), mock.patch.object(
                     runner,
-                    "run_oura",
-                    side_effect=RuntimeError("reached recovery refresh"),
+                    "resolve_codex_binary",
+                    side_effect=RuntimeError("reached generation"),
                 ):
                     with self.assertRaisesRegex(
-                        RuntimeError, "reached recovery refresh"
+                        RuntimeError, "reached generation"
                     ):
                         runner.run(
                             config,
@@ -1616,6 +1344,7 @@ class StatusTests(unittest.TestCase):
                     [
                         ("GET", f"/api/cloud/briefing/{today}"),
                         ("GET", "/api/cloud/snapshot"),
+                        ("GET", "/api/cloud/memory"),
                     ],
                 )
 
@@ -1652,18 +1381,6 @@ class StatusTests(unittest.TestCase):
 
             self.assertEqual(len(cloud.request.call_args_list), 2)
 
-    def test_legacy_existing_briefing_tolerates_missing_diagnostics(self) -> None:
-        diagnostics = runner.briefing_recovery_diagnostics(
-            {
-                "inputSummary": {
-                    "recoveryStatus": "stale",
-                    "recoveryFreshnessPolicy": "elapsed_hours_v1",
-                }
-            }
-        )
-
-        self.assertEqual(diagnostics, {"recoveryStatus": "stale"})
-
 
 class SchedulingTests(unittest.TestCase):
     def test_daily_gate(self) -> None:
@@ -1676,38 +1393,6 @@ class SchedulingTests(unittest.TestCase):
             runner.is_schedule_ready(
                 dt.datetime(2026, 8, 1, 10, 30, tzinfo=PACIFIC), 10, 30
             )
-        )
-
-    def test_oura_grace_window(self) -> None:
-        self.assertTrue(
-            runner.is_before_oura_grace(
-                dt.datetime(2026, 8, 1, 11, 59, tzinfo=PACIFIC), 12
-            )
-        )
-        self.assertFalse(
-            runner.is_before_oura_grace(
-                dt.datetime(2026, 8, 1, 12, 0, tzinfo=PACIFIC), 12
-            )
-        )
-
-    def test_ignore_schedule_does_not_override_oura_grace(self) -> None:
-        before_grace = dt.datetime(2026, 8, 1, 9, 0, tzinfo=PACIFIC)
-
-        self.assertTrue(
-            runner.should_wait_for_oura(
-                "stale", before_grace, 12, force=False
-            )
-        )
-        self.assertTrue(
-            runner.should_wait_for_oura(
-                "unavailable", before_grace, 12, force=False
-            )
-        )
-        self.assertFalse(
-            runner.should_wait_for_oura("fresh", before_grace, 12, force=False)
-        )
-        self.assertFalse(
-            runner.should_wait_for_oura("stale", before_grace, 12, force=True)
         )
 
     def test_memory_calendar_windows_follow_pacific_boundaries(self) -> None:
@@ -1736,273 +1421,6 @@ class InputValidationTests(unittest.TestCase):
         with self.assertRaises(runner.WaitingError):
             runner.validate_snapshot(snapshot_body(int(old.timestamp() * 1000)), now.date())
 
-    def test_recovery_staleness_is_recomputed(self) -> None:
-        now = dt.datetime(2026, 8, 2, 12, 0, tzinfo=PACIFIC)
-        raw = {
-            "status": "fresh",
-            "latestReadiness": {
-                "day": "2026-08-01",
-                "score": 80,
-                "observedAt": "2026-08-01T08:00:00-07:00",
-                "isStale": False,
-            },
-            "latestSleep": {
-                "day": "2026-08-01",
-                "score": 75,
-                "totalSleepHours": 7.0,
-                "observedAt": "2026-08-01T08:00:00-07:00",
-                "isStale": False,
-            },
-        }
-        sanitized = runner.sanitize_recovery(raw, now)
-        self.assertEqual(sanitized["status"], "stale")
-        self.assertTrue(sanitized["latestReadiness"]["isStale"])
-
-    def test_current_pacific_day_is_fresh_despite_midnight_utc_marker(self) -> None:
-        now = dt.datetime(2026, 8, 5, 20, 41, tzinfo=PACIFIC)
-        raw = {
-            "status": "stale",
-            "latestReadiness": {
-                "day": "2026-08-05",
-                "score": 75,
-                "observedAt": "2026-08-05T00:00:00+00:00",
-                "isStale": True,
-            },
-            "latestSleep": {
-                "day": "2026-08-05",
-                "score": 78,
-                "observedAt": "2026-08-05T00:00:00+00:00",
-                "isStale": True,
-            },
-        }
-
-        sanitized = runner.sanitize_recovery(raw, now)
-
-        self.assertEqual(sanitized["status"], "fresh")
-        self.assertFalse(sanitized["latestReadiness"]["isStale"])
-        self.assertIsNone(sanitized["latestReadiness"]["ageHours"])
-        self.assertIsNone(sanitized["latestReadiness"]["observedAt"])
-        self.assertEqual(
-            sanitized["latestReadiness"]["freshnessBasis"], "pacific_day"
-        )
-        self.assertNotIn("staleAfterHours", sanitized)
-
-    def test_prior_pacific_day_is_stale_even_with_recent_timestamp(self) -> None:
-        now = dt.datetime(2026, 8, 2, 0, 30, tzinfo=PACIFIC)
-        raw = {
-            "latestReadiness": {
-                "day": "2026-08-01",
-                "score": 80,
-                "observedAt": "2026-08-02T06:00:00+00:00",
-            },
-            "latestSleep": {
-                "day": "2026-08-01",
-                "score": 75,
-                "observedAt": "2026-08-02T06:00:00+00:00",
-            },
-        }
-
-        sanitized = runner.sanitize_recovery(raw, now)
-
-        self.assertEqual(sanitized["status"], "stale")
-        self.assertTrue(sanitized["latestSleep"]["isStale"])
-
-    def test_mixed_daily_record_days_are_never_fresh(self) -> None:
-        now = dt.datetime(2026, 8, 2, 12, 0, tzinfo=PACIFIC)
-        raw = {
-            "latestReadiness": {
-                "day": "2026-08-01",
-                "score": 80,
-                "observedAt": "2026-08-01T00:00:00+00:00",
-            },
-            "latestSleep": {
-                "day": "2026-08-02",
-                "score": 75,
-                "observedAt": "2026-08-02T00:00:00+00:00",
-            },
-        }
-
-        sanitized = runner.sanitize_recovery(raw, now)
-
-        self.assertEqual(sanitized["status"], "stale")
-        self.assertEqual(sanitized["latestReadiness"]["day"], "2026-08-01")
-        self.assertEqual(sanitized["latestSleep"]["day"], "2026-08-02")
-
-    def test_sleep_uses_actual_bedtime_end_for_observation_metadata(self) -> None:
-        now = dt.datetime(2026, 8, 5, 12, 0, tzinfo=PACIFIC)
-        raw = {
-            "day": "2026-08-05",
-            "score": 78,
-            "observedAt": "2026-08-05T00:00:00+00:00",
-            "bedtimeEnd": "2026-08-05T08:15:34-07:00",
-        }
-
-        sanitized = runner.sanitized_recovery_record(raw, now, sleep=True)
-
-        self.assertIsNotNone(sanitized)
-        self.assertEqual(
-            sanitized["observedAt"], "2026-08-05T08:15:34-07:00"
-        )
-        self.assertEqual(
-            sanitized["bedtimeEnd"], "2026-08-05T08:15:34-07:00"
-        )
-
-    def test_future_recovery_day_is_rejected(self) -> None:
-        now = dt.datetime(2026, 8, 5, 12, 0, tzinfo=PACIFIC)
-        raw = {
-            "day": "2026-08-06",
-            "score": 80,
-            "observedAt": "2026-08-06T00:00:00+00:00",
-        }
-
-        self.assertIsNone(
-            runner.sanitized_recovery_record(raw, now, sleep=False)
-        )
-
-    def test_present_invalid_recovery_day_is_rejected(self) -> None:
-        now = dt.datetime(2026, 8, 5, 12, 0, tzinfo=PACIFIC)
-        for invalid_day in ("2026-02-30", "2026-8-05", "", 20260805):
-            with self.subTest(day=invalid_day):
-                raw = {
-                    "day": invalid_day,
-                    "score": 80,
-                    "observedAt": "2026-08-05T11:00:00-07:00",
-                }
-                self.assertIsNone(
-                    runner.sanitized_recovery_record(raw, now, sleep=False)
-                )
-
-    def test_missing_day_uses_bounded_legacy_timestamp_fallback(self) -> None:
-        now = dt.datetime(2026, 8, 5, 12, 0, tzinfo=PACIFIC)
-        at_boundary = {
-            "score": 80,
-            "observedAt": "2026-08-04T12:00:00-07:00",
-        }
-        beyond_boundary = {
-            "score": 80,
-            "observedAt": "2026-08-04T11:59:59-07:00",
-        }
-        future = {
-            "score": 80,
-            "observedAt": "2026-08-05T12:00:01-07:00",
-        }
-
-        at_boundary_record = runner.sanitized_recovery_record(
-            at_boundary, now, sleep=False
-        )
-        beyond_boundary_record = runner.sanitized_recovery_record(
-            beyond_boundary, now, sleep=False
-        )
-
-        self.assertIsNotNone(at_boundary_record)
-        self.assertFalse(at_boundary_record["isStale"])
-        self.assertEqual(at_boundary_record["ageHours"], 24.0)
-        self.assertEqual(
-            at_boundary_record["freshnessBasis"], "elapsed_hours_legacy"
-        )
-        self.assertIsNotNone(beyond_boundary_record)
-        self.assertTrue(beyond_boundary_record["isStale"])
-        self.assertIsNone(
-            runner.sanitized_recovery_record(future, now, sleep=False)
-        )
-
-    def test_pacific_midnight_and_dst_dates_use_calendar_day(self) -> None:
-        raw = {
-            "day": "2026-11-01",
-            "score": 80,
-            "observedAt": "2026-11-01T00:00:00+00:00",
-        }
-        before_midnight = dt.datetime(2026, 11, 1, 23, 59, tzinfo=PACIFIC)
-        after_midnight = dt.datetime(2026, 11, 2, 0, 0, tzinfo=PACIFIC)
-
-        current = runner.sanitized_recovery_record(
-            raw, before_midnight, sleep=False
-        )
-        prior = runner.sanitized_recovery_record(raw, after_midnight, sleep=False)
-
-        self.assertIsNotNone(current)
-        self.assertFalse(current["isStale"])
-        self.assertIsNotNone(prior)
-        self.assertTrue(prior["isStale"])
-
-    def test_recovery_summary_uses_neutral_trusted_wording(self) -> None:
-        fresh = {
-            "status": "fresh",
-            "latestReadiness": {"score": 80, "ageHours": 4.0},
-            "latestSleep": {
-                "score": 75,
-                "totalSleepHours": 6.2,
-                "ageHours": 4.0,
-            },
-        }
-        stale = {
-            "status": "stale",
-            "latestReadiness": {
-                "day": "2026-08-01",
-                "score": 80,
-                "ageHours": None,
-                "isStale": True,
-            },
-            "latestSleep": {
-                "day": "2026-08-01",
-                "score": 75,
-                "ageHours": None,
-                "isStale": True,
-            },
-        }
-
-        self.assertEqual(
-            runner.trusted_recovery_summary(fresh),
-            "Oura estimate: 6.2 h sleep and readiness score 80; use as context, not a diagnosis.",
-        )
-        self.assertEqual(
-            runner.trusted_recovery_summary(stale),
-            "Oura data are from 2026-08-01; use workout history for this call.",
-        )
-        mismatched = {
-            "status": "stale",
-            "latestReadiness": {
-                "day": "2026-08-01",
-                "score": 80,
-                "isStale": True,
-            },
-            "latestSleep": {
-                "day": "2026-08-02",
-                "score": 75,
-                "isStale": False,
-            },
-        }
-        self.assertEqual(
-            runner.trusted_recovery_summary(mismatched),
-            "Oura daily records do not match (readiness 2026-08-01; sleep 2026-08-02); use workout history for this call.",
-        )
-        self.assertEqual(
-            runner.trusted_recovery_summary({"status": "unavailable"}),
-            "Oura unavailable; use workout history only.",
-        )
-
-    def test_recovery_sanitizer_drops_impossible_scores_and_sleep_duration(self) -> None:
-        now = dt.datetime(2026, 8, 1, 12, 0, tzinfo=PACIFIC)
-        raw = {
-            "latestReadiness": {
-                "day": "2026-08-01",
-                "score": 101,
-                "observedAt": "2026-08-01T08:00:00-07:00",
-            },
-            "latestSleep": {
-                "day": "2026-08-01",
-                "score": -1,
-                "totalSleepHours": 25,
-                "observedAt": "2026-08-01T08:00:00-07:00",
-            },
-        }
-
-        sanitized = runner.sanitize_recovery(raw, now)
-
-        self.assertEqual(sanitized["status"], "unavailable")
-        self.assertIsNone(sanitized["latestReadiness"])
-        self.assertIsNone(sanitized["latestSleep"])
-
 
 class PromptPolicyTests(unittest.TestCase):
     def test_domain_policy_prevents_correlated_votes_and_neutral_missingness(
@@ -2020,10 +1438,7 @@ class PromptPolicyTests(unittest.TestCase):
             "external-work story, not multiple confirmations", normalized
         )
         self.assertIn("Treat them as one effort domain", normalized)
-        self.assertIn(
-            "count them as one supporting domain, not independent confirmations",
-            normalized,
-        )
+        self.assertNotIn("wearable", normalized.lower())
         self.assertIn(
             "missing, skipped, null, stale, pruned, or non-comparable value is unknown",
             normalized,
@@ -2039,25 +1454,6 @@ class ModelInputBundleTests(unittest.TestCase):
     def setUp(self) -> None:
         self.today = "2026-08-01"
         self.updated_at = pacific_ms(2026, 8, 1, 12)
-        self.recovery = {
-            "generatedAt": "2026-08-01T12:00:00-07:00",
-            "status": "fresh",
-            "freshnessPolicy": runner.RECOVERY_FRESHNESS_POLICY,
-            "evaluationDate": self.today,
-            "latestReadiness": {
-                "day": self.today,
-                "score": 80,
-                "observedAt": "2026-08-01T08:00:00-07:00",
-                "isStale": False,
-            },
-            "latestSleep": {
-                "day": self.today,
-                "score": 75,
-                "totalSleepHours": 7.0,
-                "observedAt": "2026-08-01T08:10:00-07:00",
-                "isStale": False,
-            },
-        }
 
     def empty_body(self) -> dict:
         body = snapshot_body(self.updated_at)
@@ -2175,7 +1571,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today=self.today,
         )
 
@@ -2208,7 +1603,6 @@ class ModelInputBundleTests(unittest.TestCase):
                 prompt_hash="abc123",
                 snapshot_body={"RAW_SNAPSHOT_SENTINEL": True},
                 memory_body=memory,
-                recovery=self.recovery,
                 input_bundle=bundle,
             )
         self.assertNotIn("snapshotResponse", prompt)
@@ -2263,7 +1657,6 @@ class ModelInputBundleTests(unittest.TestCase):
                 bundle = runner.build_model_input_bundle(
                     facts=self.facts(body),
                     memory_body=self.memory_body(),
-                    recovery=self.recovery,
                     today=self.today,
                 )
                 current = bundle.inputs["briefingEvidencePacket"][
@@ -2319,7 +1712,6 @@ class ModelInputBundleTests(unittest.TestCase):
                 bundle = runner.build_model_input_bundle(
                     facts=self.facts(body),
                     memory_body=self.memory_body(),
-                    recovery=self.recovery,
                     today=self.today,
                 )
                 current = bundle.inputs["briefingEvidencePacket"][
@@ -2376,7 +1768,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(),
-            recovery=self.recovery,
             today=self.today,
         )
         current = bundle.inputs["briefingEvidencePacket"]["currentProgrammedSession"]
@@ -2391,7 +1782,6 @@ class ModelInputBundleTests(unittest.TestCase):
         ignored = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(),
-            recovery=self.recovery,
             today=self.today,
         ).inputs["briefingEvidencePacket"]["currentProgrammedSession"]
         self.assertEqual(ignored["status"], "unavailable")
@@ -2420,7 +1810,6 @@ class ModelInputBundleTests(unittest.TestCase):
         current = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(),
-            recovery=self.recovery,
             today=self.today,
         ).inputs["briefingEvidencePacket"]["currentProgrammedSession"]
         self.assertEqual(current["program"]["id"], "live")
@@ -2430,7 +1819,6 @@ class ModelInputBundleTests(unittest.TestCase):
         unavailable = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(),
-            recovery=self.recovery,
             today=self.today,
         ).inputs["briefingEvidencePacket"]["currentProgrammedSession"]
         self.assertEqual(unavailable["status"], "unavailable")
@@ -2456,7 +1844,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(),
-            recovery=self.recovery,
             today=self.today,
         )
         episodes = {
@@ -2641,7 +2028,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=memory,
-            recovery=self.recovery,
             today=self.today,
         )
         packet = bundle.inputs["briefingEvidencePacket"]
@@ -2718,7 +2104,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(),
-            recovery=self.recovery,
             today=self.today,
         )
         packet = bundle.inputs["briefingEvidencePacket"]
@@ -2758,13 +2143,11 @@ class ModelInputBundleTests(unittest.TestCase):
         full = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today=self.today,
         )
         reduced = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today=self.today,
             max_input_bytes=full.telemetry["totalInputBytes"] - 1,
         )
@@ -2848,7 +2231,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=memory,
-            recovery=self.recovery,
             today=self.today,
         )
         packet = bundle.inputs["briefingEvidencePacket"]
@@ -2936,7 +2318,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(existing),
-            recovery=self.recovery,
             today=self.today,
         )
         packet = bundle.inputs["briefingEvidencePacket"]
@@ -3002,7 +2383,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(existing, current_context=context_body),
-            recovery=self.recovery,
             today=self.today,
         )
         packet = bundle.inputs["briefingEvidencePacket"]
@@ -3127,7 +2507,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=memory,
-            recovery=self.recovery,
             today=self.today,
         )
         packet = bundle.inputs["briefingEvidencePacket"]
@@ -3236,7 +2615,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(existing),
-            recovery=self.recovery,
             today=self.today,
         )
         source_packet = bundle.inputs["memorySourcePacket"]
@@ -3403,7 +2781,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(),
-            recovery=self.recovery,
             today=self.today,
         )
 
@@ -3431,7 +2808,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=self.memory_body(),
-            recovery=self.recovery,
             today=self.today,
         )
 
@@ -3505,7 +2881,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=memory,
-            recovery=self.recovery,
             today=self.today,
         )
         telemetry = bundle.telemetry
@@ -3631,7 +3006,6 @@ class ModelInputBundleTests(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         periodic_id = f"two_week:{period_start}:{pacific_ms(2026, 7, 15)}"
@@ -3647,7 +3021,6 @@ class ModelInputBundleTests(unittest.TestCase):
                 constrained = runner.build_model_input_bundle(
                     facts=facts,
                     memory_body=memory,
-                    recovery=self.recovery,
                     today="2026-08-01",
                     max_input_bytes=bundle.telemetry["totalInputBytes"] - 1,
                 )
@@ -3655,7 +3028,6 @@ class ModelInputBundleTests(unittest.TestCase):
             bundle = runner.build_model_input_bundle(
                 facts=facts,
                 memory_body=memory,
-                recovery=self.recovery,
                 today="2026-08-01",
                 max_input_bytes=bundle.telemetry["totalInputBytes"] - 1,
             )
@@ -3705,7 +3077,6 @@ class ModelInputBundleTests(unittest.TestCase):
         first = runner.build_model_input_bundle(
             facts=self.facts(body),
             memory_body=memory,
-            recovery=self.recovery,
             today=self.today,
         )
 
@@ -3717,7 +3088,6 @@ class ModelInputBundleTests(unittest.TestCase):
         second = runner.build_model_input_bundle(
             facts=self.facts(reordered),
             memory_body={**memory, "items": list(reversed(memory["items"]))},
-            recovery=self.recovery,
             today=self.today,
         )
 
@@ -3754,22 +3124,6 @@ class BriefingHarness(unittest.TestCase):
         now = dt.datetime(2026, 8, 1, 12, 0, tzinfo=PACIFIC)
         self.updated_at = int(now.timestamp() * 1000)
         self.facts = runner.validate_snapshot(snapshot_body(self.updated_at), now.date())
-        self.recovery = {
-            "generatedAt": now.isoformat(),
-            "status": "fresh",
-            "freshnessPolicy": runner.RECOVERY_FRESHNESS_POLICY,
-            "evaluationDate": "2026-08-01",
-            "latestReadiness": {
-                "day": "2026-08-01",
-                "score": 80,
-                "observedAt": "2026-08-01T08:00:00-07:00",
-            },
-            "latestSleep": {
-                "day": "2026-08-01",
-                "score": 75,
-                "observedAt": "2026-08-01T08:10:00-07:00",
-            },
-        }
 
     def facts_with_memory(
         self,
@@ -3842,7 +3196,6 @@ class BriefingHarness(unittest.TestCase):
         generated_at: int | None = None,
         input_bundle: runner.ModelInputBundle | None = None,
         packet_telemetry: dict | None = None,
-        recovery: dict | None = None,
     ) -> dict:
         memory_body = dict(memory) if memory is not None else {"state": None, "items": []}
         memory_body.setdefault("revision", 0)
@@ -3850,7 +3203,6 @@ class BriefingHarness(unittest.TestCase):
             output,
             facts=facts or self.facts,
             memory_body=memory_body,
-            recovery=recovery if recovery is not None else self.recovery,
             today=today,
             run_id="test-run",
             prompt_hash="abc123",
@@ -4029,7 +3381,6 @@ class BriefingHarness(unittest.TestCase):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         return facts, memory, bundle
@@ -4054,16 +3405,10 @@ class OutputValidationTests(BriefingHarness):
         self.assertEqual(briefing["inputSummary"]["workoutCount"], 1)
         self.assertEqual(briefing["inputSummary"]["newMemoryItemCount"], 1)
         self.assertEqual(briefing["inputSummary"]["deferredMemoryItemIds"], [])
-        self.assertEqual(
-            briefing["inputSummary"]["recoveryFreshnessPolicy"],
-            runner.RECOVERY_FRESHNESS_POLICY,
-        )
-        self.assertEqual(
-            briefing["inputSummary"]["recoveryReadinessDay"], "2026-08-01"
-        )
-        self.assertEqual(
-            briefing["inputSummary"]["recoverySleepDay"], "2026-08-01"
-        )
+        for record in (briefing["inputSummary"], validated["manifest"], briefing["sections"]):
+            for field in record:
+                self.assertNotIn("oura", field.lower())
+                self.assertFalse(field.startswith("recovery"))
         self.assertNotIn("supportingEvidenceIds", briefing)
         self.assertNotIn("contradictingEvidenceIds", briefing)
         self.assertEqual(
@@ -4085,12 +3430,18 @@ class OutputValidationTests(BriefingHarness):
     def test_evidence_references_must_be_known_unique_disjoint_and_bounded(
         self,
     ) -> None:
-        valid_id = runner.evidence_id(
-            "recovery",
-            "2026-08-01",
-            "fresh",
-            runner.RECOVERY_FRESHNESS_POLICY,
+        self.facts.completed_workouts[0]["preWorkoutCheckIn"] = {
+            "version": 1,
+            "perceivedRecovery": 6,
+            "recordedAt": self.updated_at - 2000,
+        }
+        bundle = runner.build_model_input_bundle(
+            facts=self.facts,
+            memory_body={"revision": 0, "state": None, "items": []},
+            today="2026-08-01",
         )
+        valid_id = runner.evidence_id("subjective-state", "session-1")
+        self.assertIn(valid_id, bundle.allowed_evidence_ids)
         cases = (
             (
                 "missing supporting field",
@@ -4154,15 +3505,19 @@ class OutputValidationTests(BriefingHarness):
         self,
     ) -> None:
         memory = {"revision": 0, "state": None, "items": []}
+        self.facts.completed_workouts[0]["preWorkoutCheckIn"] = {
+            "version": 1,
+            "perceivedRecovery": 6,
+            "recordedAt": self.updated_at - 2000,
+        }
         bundle = runner.build_model_input_bundle(
             facts=self.facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         output = model_output(self.updated_at)
         output["briefing"]["contradictingEvidenceIds"] = [
-            next(iter(bundle.recovery_evidence_ids))
+            next(iter(bundle.allowed_evidence_ids))
         ]
         with tempfile.TemporaryDirectory() as temp:
             config = test_config(Path(temp))
@@ -4175,7 +3530,6 @@ class OutputValidationTests(BriefingHarness):
                 prompt_hash="abc123",
                 snapshot_body={"unused": True},
                 memory_body=memory,
-                recovery=self.recovery,
                 input_bundle=bundle,
             )
         telemetry = runner.model_prompt_telemetry(prompt, bundle)
@@ -4266,7 +3620,6 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         self.assertTrue(bundle.memory_candidate_plan.deferred_candidate_ids)
@@ -4388,7 +3741,6 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         plan = bundle.inputs["supervisorCandidatePlan"]
@@ -4512,7 +3864,6 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         output = model_output(self.updated_at)
@@ -4543,41 +3894,6 @@ class OutputValidationTests(BriefingHarness):
                 input_bundle=bundle,
             )
 
-    def test_wearable_recovery_alone_cannot_select_light_or_deload(self) -> None:
-        facts, memory, bundle = self.progression_bundle(
-            [
-                {"id": "stable-new", "days_ago": 1, "weight": 100},
-                {"id": "stable-old", "days_ago": 2, "weight": 100},
-            ]
-        )
-        recovery_id = next(iter(bundle.recovery_evidence_ids))
-        for mode in ("light", "deload"):
-            with self.subTest(mode=mode):
-                output = self.mode_output(mode, [recovery_id])
-                with self.assertRaisesRegex(
-                    runner.ConfigError,
-                    (
-                        "actual adverse non-wearable evidence"
-                        if mode == "light"
-                        else "repeated comparable external decline"
-                    ),
-                ):
-                    self.validate(
-                        output,
-                        facts=facts,
-                        memory=memory,
-                        input_bundle=bundle,
-                    )
-
-        output = self.mode_output("normal", [recovery_id])
-        validated = self.validate(
-            output,
-            facts=facts,
-            memory=memory,
-            input_bundle=bundle,
-        )
-        self.assertEqual(validated["briefing"]["mode"], "normal")
-
     def test_current_context_safety_can_authorize_rest(self) -> None:
         start = pacific_ms(2026, 8, 1)
         context_text = "Fever today; skip training until it resolves."
@@ -4594,7 +3910,6 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=self.facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         context_id = runner.evidence_id(
@@ -4637,14 +3952,6 @@ class OutputValidationTests(BriefingHarness):
             }
         ]
         facts = runner.validate_snapshot(body, dt.date(2026, 8, 1))
-        recovery = {
-            "generatedAt": "2026-08-01T12:00:00-07:00",
-            "status": "unavailable",
-            "freshnessPolicy": runner.RECOVERY_FRESHNESS_POLICY,
-            "evaluationDate": "2026-08-01",
-            "latestReadiness": None,
-            "latestSleep": None,
-        }
         memory = {
             "revision": 0,
             "state": None,
@@ -4660,15 +3967,12 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=recovery,
             today="2026-08-01",
         )
         current = bundle.inputs["briefingEvidencePacket"]["currentProgrammedSession"]
         self.assertEqual(current["status"], "unavailable")
         self.assertNotIn("evidenceId", current)
-        self.assertNotIn(
-            "evidenceId", bundle.inputs["briefingEvidencePacket"]["freshRecoveryLane"]
-        )
+        self.assertNotIn("freshRecoveryLane", bundle.inputs["briefingEvidencePacket"])
         self.assertEqual(bundle.allowed_evidence_ids, frozenset())
 
         output = self.mode_output("normal", [])
@@ -4676,7 +3980,6 @@ class OutputValidationTests(BriefingHarness):
             output,
             facts=facts,
             memory=memory,
-            recovery=recovery,
             input_bundle=bundle,
         )
         self.assertEqual(validated["briefing"]["mode"], "normal")
@@ -4688,7 +3991,6 @@ class OutputValidationTests(BriefingHarness):
                     self.mode_output(mode, []),
                     facts=facts,
                     memory=memory,
-                    recovery=recovery,
                     input_bundle=bundle,
                 )
 
@@ -4737,7 +4039,6 @@ class OutputValidationTests(BriefingHarness):
                 bundle = runner.build_model_input_bundle(
                     facts=self.facts,
                     memory_body=memory,
-                    recovery=self.recovery,
                     today="2026-08-01",
                 )
                 context_id = runner.evidence_id(
@@ -4782,7 +4083,6 @@ class OutputValidationTests(BriefingHarness):
                 bundle = runner.build_model_input_bundle(
                     facts=facts,
                     memory_body=memory,
-                    recovery=self.recovery,
                     today="2026-08-01",
                 )
                 context_id = runner.evidence_id(
@@ -4818,7 +4118,6 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body={"revision": 0, "state": None, "items": []},
-            recovery=self.recovery,
             today="2026-08-01",
         )
 
@@ -5076,7 +4375,7 @@ class OutputValidationTests(BriefingHarness):
             "push",
         )
 
-    def test_deload_requires_three_declines_and_a_nonwearable_adverse_atom(self) -> None:
+    def test_deload_requires_three_declines_and_a_separate_adverse_atom(self) -> None:
         decline_specs = [
             {"id": "decline-new", "days_ago": 1, "weight": 80},
             {"id": "decline-middle", "days_ago": 2, "weight": 90},
@@ -5092,15 +4391,6 @@ class OutputValidationTests(BriefingHarness):
                 memory=memory,
                 input_bundle=no_adverse,
             )
-        recovery_id = next(iter(no_adverse.recovery_evidence_ids))
-        with self.assertRaisesRegex(runner.ConfigError, "second adverse evidence domain"):
-            self.validate(
-                self.mode_output("deload", [*decline_ids, recovery_id]),
-                facts=facts,
-                memory=memory,
-                input_bundle=no_adverse,
-            )
-
         outcome_specs = [dict(item) for item in decline_specs]
         outcome_specs[0]["performance"] = 1
         facts, memory, outcome_only = self.progression_bundle(outcome_specs)
@@ -5201,7 +4491,7 @@ class OutputValidationTests(BriefingHarness):
                 self.assertIn(atom_id, bundle.allowed_evidence_ids)
                 self.assertNotIn(atom_id, bundle.light_adverse_evidence_ids)
                 with self.assertRaisesRegex(
-                    runner.ConfigError, "actual adverse non-wearable evidence"
+                    runner.ConfigError, "actual adverse evidence"
                 ):
                     self.validate(
                         self.mode_output("light", [atom_id]),
@@ -5277,7 +4567,7 @@ class OutputValidationTests(BriefingHarness):
         self.assertFalse(stale.push_blocking_evidence_ids)
         for mode, error in (
             ("rest", "rest mode requires stopped-pain evidence"),
-            ("light", "actual adverse non-wearable evidence"),
+            ("light", "actual adverse evidence"),
         ):
             with self.subTest(mode=mode), self.assertRaisesRegex(
                 runner.ConfigError, error
@@ -5397,7 +4687,6 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         squat_id = runner.evidence_id("work", "session-1", "squat")
@@ -5676,7 +4965,6 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         projected_four_month = next(
@@ -5709,7 +4997,6 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body={"revision": 0, "state": None, "items": []},
-            recovery=self.recovery,
             today="2026-08-01",
         )
 
@@ -5953,7 +5240,6 @@ class OutputValidationTests(BriefingHarness):
                 prompt_hash="abc123",
                 snapshot_body={"snapshot": facts.snapshot},
                 memory_body={"revision": 0, "state": None, "items": []},
-                recovery=self.recovery,
             )
 
         trusted_start = prompt.index("## Trusted run context")
@@ -5970,34 +5256,6 @@ class OutputValidationTests(BriefingHarness):
         self.assertIn("0-10 Perceived Recovery Status", instructions)
         self.assertIn("same user's history", instructions)
         self.assertIn("do not infer a neutral score", instructions)
-
-    def test_prompt_redacts_stale_recovery_measurements(self) -> None:
-        stale = {
-            "generatedAt": "2026-08-01T10:30:00-07:00",
-            "status": "stale",
-            "freshnessPolicy": runner.RECOVERY_FRESHNESS_POLICY,
-            "evaluationDate": "2026-08-01",
-            "latestReadiness": {"score": 80, "ageHours": 26.5},
-            "latestSleep": {"totalSleepHours": 6.2, "ageHours": 26.0},
-        }
-        with tempfile.TemporaryDirectory() as temp:
-            config = test_config(Path(temp))
-            prompt = runner.build_model_prompt(
-                config,
-                facts=self.facts,
-                today="2026-08-01",
-                now=dt.datetime(2026, 8, 1, 10, 30, tzinfo=PACIFIC),
-                run_id="test-run",
-                prompt_hash="abc123",
-                snapshot_body={"snapshot": self.facts.snapshot},
-                memory_body={"revision": 0, "state": None, "items": []},
-                recovery=stale,
-            )
-
-        self.assertIn('"status":"stale"', prompt)
-        self.assertIn('"latestReadiness":null', prompt)
-        self.assertIn('"latestSleep":null', prompt)
-        self.assertNotIn('"ageHours":26.5', prompt)
 
     def test_existing_exact_summary_advances_cursor_without_duplicate(self) -> None:
         start = pacific_ms(2026, 7, 18)
@@ -6045,7 +5303,6 @@ class OutputValidationTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         projected = next(
@@ -6131,22 +5388,7 @@ class OutputValidationTests(BriefingHarness):
         )
         self.assertEqual(existing["bullets"], ["Original bullet"])
 
-    def test_supervisor_owns_recovery_status_and_presentation(self) -> None:
-        validated = self.validate(model_output(self.updated_at))
-        sections = validated["briefing"]["sections"]
-        self.assertEqual(sections["recoveryStatus"], "fresh")
-        self.assertEqual(
-            sections["ouraRecovery"],
-            "Oura estimate: sleep score 75 and readiness score 80; use as context, not a diagnosis.",
-        )
-        recovery_fingerprint = validated["briefing"]["inputSummary"][
-            "recoveryFingerprint"
-        ]
-        self.assertTrue(runner.valid_recovery_fingerprint(recovery_fingerprint))
-        self.assertEqual(
-            validated["manifest"]["recoveryFingerprint"], recovery_fingerprint
-        )
-
+    def test_model_cannot_add_retired_presentation_fields(self) -> None:
         for field in ("recoveryStatus", "ouraRecovery"):
             with self.subTest(field=field):
                 output = model_output(self.updated_at)
@@ -6280,8 +5522,7 @@ class OutputValidationTests(BriefingHarness):
             "promptVersion": "obsolete",
             "runnerVersion": "obsolete",
             "validatorCompatibilityVersion": "obsolete",
-            "recoveryFreshnessPolicy": "obsolete",
-            "recoveryEvaluationDate": "2026-08-02",
+            "evidenceGuideVersion": "obsolete",
         }
         for field, value in mutations.items():
             with self.subTest(field=field):
@@ -6298,90 +5539,12 @@ class OutputValidationTests(BriefingHarness):
                         reasoning_effort="high",
                     )
 
-    def test_spool_recovery_diagnostics_match_the_briefing(self) -> None:
-        manifest_mutations = {
-            "recoveryStatus": "invalid",
-            "recoveryReadinessDay": "2026-08-02",
-            "recoverySleepDay": "2026-08-02",
-        }
-        for field, value in manifest_mutations.items():
-            with self.subTest(field=field):
-                validated = self.validate(model_output(self.updated_at))
-                validated["manifest"][field] = value
-                with self.assertRaises(runner.ConfigError):
-                    runner.validate_spool(
-                        validated,
-                        today="2026-08-01",
-                        snapshot_updated_at=self.updated_at,
-                        memory_revision=0,
-                        prompt_hash="abc123",
-                        model=runner.DEFAULT_CODEX_MODEL,
-                        reasoning_effort="high",
-                    )
-
+    def test_spool_rejects_retired_presentation_fields(self) -> None:
         validated = self.validate(model_output(self.updated_at))
-        validated["briefing"]["inputSummary"]["recoveryStatus"] = "stale"
-        with self.assertRaisesRegex(runner.ConfigError, "do not match"):
+        validated["briefing"]["sections"]["ouraRecovery"] = "legacy"
+        with self.assertRaisesRegex(runner.ConfigError, "invalid shape"):
             runner.validate_spool(
                 validated,
-                today="2026-08-01",
-                snapshot_updated_at=self.updated_at,
-                memory_revision=0,
-                prompt_hash="abc123",
-                model=runner.DEFAULT_CODEX_MODEL,
-                reasoning_effort="high",
-            )
-
-        validated = self.validate(model_output(self.updated_at))
-        validated["briefing"]["sections"]["recoveryStatus"] = "stale"
-        with self.assertRaisesRegex(runner.ConfigError, "presentation"):
-            runner.validate_spool(
-                validated,
-                today="2026-08-01",
-                snapshot_updated_at=self.updated_at,
-                memory_revision=0,
-                prompt_hash="abc123",
-                model=runner.DEFAULT_CODEX_MODEL,
-                reasoning_effort="high",
-            )
-
-    def test_spool_recovery_fingerprint_is_trusted_and_current(self) -> None:
-        validated = self.validate(model_output(self.updated_at))
-        current_fingerprint = validated["manifest"]["recoveryFingerprint"]
-        runner.validate_spool(
-            validated,
-            today="2026-08-01",
-            snapshot_updated_at=self.updated_at,
-            memory_revision=0,
-            prompt_hash="abc123",
-            model=runner.DEFAULT_CODEX_MODEL,
-            reasoning_effort="high",
-            recovery_fingerprint=current_fingerprint,
-        )
-
-        with self.assertRaisesRegex(runner.ConfigError, "current recovery"):
-            runner.validate_spool(
-                validated,
-                today="2026-08-01",
-                snapshot_updated_at=self.updated_at,
-                memory_revision=0,
-                prompt_hash="abc123",
-                model=runner.DEFAULT_CODEX_MODEL,
-                reasoning_effort="high",
-                recovery_fingerprint=(
-                    f"{runner.RECOVERY_FINGERPRINT_VERSION}:" + "0" * 64
-                ),
-            )
-
-        legacy = self.validate(model_output(self.updated_at))
-        legacy_fingerprint = "sanitized-recovery-v0:" + "0" * 64
-        legacy["manifest"]["recoveryFingerprint"] = legacy_fingerprint
-        legacy["briefing"]["inputSummary"]["recoveryFingerprint"] = (
-            legacy_fingerprint
-        )
-        with self.assertRaisesRegex(runner.ConfigError, "fingerprint is invalid"):
-            runner.validate_spool(
-                legacy,
                 today="2026-08-01",
                 snapshot_updated_at=self.updated_at,
                 memory_revision=0,
@@ -6910,7 +6073,6 @@ class PromptBudgetTests(BriefingHarness):
             config,
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             **arguments,
         )
         prompt = runner.build_model_prompt(
@@ -6918,7 +6080,6 @@ class PromptBudgetTests(BriefingHarness):
             facts=facts,
             snapshot_body=None,
             memory_body=memory,
-            recovery=self.recovery,
             input_bundle=bundle,
             **arguments,
         )
@@ -6944,7 +6105,6 @@ class PromptBudgetTests(BriefingHarness):
             config,
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             **arguments,
         )
         packet_json = runner.compact_json_text(bundle.inputs)
@@ -6959,7 +6119,6 @@ class PromptBudgetTests(BriefingHarness):
             facts=facts,
             snapshot_body=None,
             memory_body=memory,
-            recovery=self.recovery,
             input_bundle=bundle,
             **arguments,
         )
@@ -6985,11 +6144,15 @@ class PromptBudgetTests(BriefingHarness):
             ),
             8_000,
         )
+        self.facts.completed_workouts[0]["preWorkoutCheckIn"] = {
+            "version": 1,
+            "perceivedRecovery": 6,
+            "recordedAt": self.updated_at - 2000,
+        }
         bundle = runner.build_budgeted_input_bundle(
             config,
             facts=self.facts,
             memory_body=memory,
-            recovery=self.recovery,
             max_prompt_bytes=max_prompt_bytes,
             **arguments,
         )
@@ -7000,7 +6163,6 @@ class PromptBudgetTests(BriefingHarness):
             facts=self.facts,
             snapshot_body=None,
             memory_body=memory,
-            recovery=self.recovery,
             input_bundle=bundle,
             max_prompt_bytes=max_prompt_bytes,
             **arguments,
@@ -7029,7 +6191,6 @@ class PromptBudgetTests(BriefingHarness):
                 config,
                 facts=facts,
                 memory_body=memory,
-                recovery=self.recovery,
                 max_prompt_bytes=scaffold + 1_000,
                 **arguments,
             )
@@ -7049,7 +6210,6 @@ class PromptBudgetTests(BriefingHarness):
         bundle = runner.build_model_input_bundle(
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             today=arguments["today"],
             max_input_bytes=custom_budget,
         )
@@ -7062,7 +6222,6 @@ class PromptBudgetTests(BriefingHarness):
             facts=facts,
             snapshot_body=None,
             memory_body=memory,
-            recovery=self.recovery,
             input_bundle=bundle,
             **arguments,
         )
@@ -7077,7 +6236,6 @@ class PromptBudgetTests(BriefingHarness):
             config,
             facts=facts,
             memory_body=memory,
-            recovery=self.recovery,
             **arguments,
         )
         prompt = runner.build_model_prompt(
@@ -7085,7 +6243,6 @@ class PromptBudgetTests(BriefingHarness):
             facts=facts,
             snapshot_body=None,
             memory_body=memory,
-            recovery=self.recovery,
             input_bundle=bundle,
             **arguments,
         )

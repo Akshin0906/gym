@@ -422,7 +422,6 @@ describe('import semantic validation', () => {
       sections: {
         todaysCall: 'Train',
         why: [],
-        ouraRecovery: '',
         trainingTrend: '',
         watchOuts: [],
       },
@@ -446,8 +445,6 @@ describe('import semantic validation', () => {
       sections: {
         todaysCall: 'Do not train today.',
         why: ['Recent context reports severe unexplained pain.'],
-        recoveryStatus: 'unavailable',
-        ouraRecovery: 'Oura unavailable; use workout history only.',
         trainingTrend: 'Training history does not override the safety flag.',
         watchOuts: ['Seek urgent care if symptoms are severe or worsening.'],
       },

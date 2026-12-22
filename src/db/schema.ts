@@ -141,7 +141,9 @@ export class WorkoutDB extends Dexie {
     // store, and `syncState` has existed since version 6, so it is reached
     // through `tx`; the global `db` must not be touched here because it is
     // still opening.
-    this.version(9).upgrade(async (tx) => {
+    // Version 9 was used by the intermediate unit-only build. Both version
+    // 8 and version 9 databases need this idempotent pass.
+    this.version(10).upgrade(async (tx) => {
       const exercises = tx.table<Exercise, string>('exercises')
       const exerciseRows = await exercises.toArray()
       const labelledIds = exerciseRows

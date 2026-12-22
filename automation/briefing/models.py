@@ -36,7 +36,6 @@ class ModelInputBundle:
     allowed_evidence_ids: frozenset[str]
     safety_evidence_ids: frozenset[str]
     external_work_evidence_ids: frozenset[str]
-    recovery_evidence_ids: frozenset[str]
     memory_candidate_plan: MemoryCandidatePlan
     rest_evidence_ids: frozenset[str]
     light_adverse_evidence_ids: frozenset[str]

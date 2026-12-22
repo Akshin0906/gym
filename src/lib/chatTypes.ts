@@ -1,20 +1,17 @@
 import type { MuscleGroup } from '../db/types'
 
-// Every effort value that can appear on a stored transcript row, and every
-// effort the bridge will execute. `medium` and `xhigh` were the defaults of
-// bridge <= 1.4 on `gpt-5.6-sol`; `gpt-6-astra` advertises all three, so those
-// rows stay readable AND a job an older client already queued still runs.
+// Preserve all efforts used by older clients in transcripts and queued jobs.
 export type CoachReasoningEffort = 'medium' | 'high' | 'xhigh'
 
 // The effort newly composed messages are sent at. This is a product default,
 // not a catalog limitation.
-export const COACH_REQUEST_REASONING_EFFORT = 'high' as const
+export const COACH_REQUEST_REASONING_EFFORT = 'xhigh' as const
 
 export type CoachRequestReasoningEffort = typeof COACH_REQUEST_REASONING_EFFORT
 
 // The model new Coach turns run on. Historical rows keep whatever model string
 // answered them.
-export const COACH_MODEL = 'gpt-6-astra'
+export const COACH_MODEL = 'gpt-6.3-astra'
 
 export const COACH_REASONING_EFFORT_LABELS: Record<
   CoachReasoningEffort,
@@ -22,7 +19,7 @@ export const COACH_REASONING_EFFORT_LABELS: Record<
 > = {
   medium: 'Medium reasoning',
   high: 'High reasoning',
-  xhigh: 'Deep Think',
+  xhigh: 'Extra high reasoning',
 }
 
 export function isCoachReasoningEffort(

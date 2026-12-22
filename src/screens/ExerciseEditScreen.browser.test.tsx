@@ -50,7 +50,10 @@ describe('dumbbell count in the exercise editor', () => {
     expect(screen.queryByRole('group', { name: 'Dumbbells per set' })).toBeNull()
 
     await user.selectOptions(unitSelect(), 'per_dumbbell')
-    expect(screen.getByRole('group', { name: 'Dumbbells per set' })).toBeTruthy()
+    expect(screen.getByRole('group', {
+      name: 'Dumbbells per set',
+      description: /enter the weight of one dumbbell.*choose 2.*one entry covering both arms with reps per arm.*choose 1.*separate entry for each arm/i,
+    })).toBeTruthy()
     expect(countButton(2).getAttribute('aria-pressed')).toBe('true')
     expect(countButton(1).getAttribute('aria-pressed')).toBe('false')
 

@@ -18,7 +18,6 @@ import type {
   WorkoutSession,
 } from '../db/types'
 import { relativeOrAbsolute } from '../lib/dates'
-import { resolveSnapshotLoadConvention } from '../lib/measurement'
 import { buildSessionAttainment } from '../lib/plannedVsPerformed'
 import { useActiveWorkout } from '../store/activeWorkout'
 import { useTimer } from '../store/timer'
@@ -176,11 +175,8 @@ export function SessionDetailScreen() {
                   existingSets={existing}
                   previousSets={[]}
                   defaultRestSeconds={ex.defaultRestSeconds}
-                  loadConvention={resolveSnapshotLoadConvention(
-                    session.exerciseSnapshot.find(
-                      (row) => row.exerciseId === ex.id,
-                    ),
-                  )}
+                  exercise={ex}
+                  snapshot={session.exerciseSnapshot.find((row) => row.exerciseId === ex.id)}
                   onChange={() => void load()}
                 />
               </section>

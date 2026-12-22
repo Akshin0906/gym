@@ -1,4 +1,4 @@
-import type { DailyBriefing, DailyBriefingSections } from '../db/types'
+import type { DailyBriefing } from '../db/types'
 import { pacificDate } from './cloud'
 
 export type TrainingFreshnessLevel = 'current' | 'behind' | 'unknown'
@@ -34,12 +34,6 @@ export interface BriefingFreshness {
     // Whole Pacific days between the training snapshot and the briefing day.
     behindByDays: number | null
     summary: string
-  }
-  // Recovery is reported on its own line and never folded into the training
-  // verdict: fresh Oura data says nothing about whether training data synced.
-  recovery: {
-    status: DailyBriefingSections['recoveryStatus']
-    label: string | null
   }
   // Whether offering a "sync training data" action would actually help.
   offerSyncAction: boolean
@@ -97,15 +91,6 @@ export function briefingLatestCompletedWorkoutAt(
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? value
     : null
-}
-
-export function recoveryStatusLabel(
-  status: DailyBriefingSections['recoveryStatus'],
-): string | null {
-  if (status === 'stale') return 'Oura stale'
-  if (status === 'unavailable') return 'No Oura'
-  if (status === 'fresh') return 'Oura fresh'
-  return null
 }
 
 export function evaluateBriefingFreshness(
@@ -175,10 +160,6 @@ export function evaluateBriefingFreshness(
         localWorkoutDate,
         behindByDays,
       }),
-    },
-    recovery: {
-      status: briefing.sections.recoveryStatus,
-      label: recoveryStatusLabel(briefing.sections.recoveryStatus),
     },
     // Only offer the action when uploading could change the answer. A briefing
     // built from an old snapshot with nothing new locally needs a new briefing,

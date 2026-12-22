@@ -291,6 +291,7 @@ export function ExerciseEditScreen() {
                 className="inline-flex bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-0.5"
                 role="group"
                 aria-labelledby="dumbbell-count-label"
+                aria-describedby="dumbbell-count-hint"
               >
                 {DUMBBELL_COUNT_OPTIONS.map((count) => {
                   const on = input.measurement?.dumbbellCount === count
@@ -319,10 +320,11 @@ export function ExerciseEditScreen() {
                   )
                 })}
               </div>
-              <span className="block text-xs text-[var(--color-fg-faint)] mt-1.5">
-                1 is a single dumbbell held in both hands; 2 covers a pair or
-                both arms.
-              </span>
+              <p id="dumbbell-count-hint" className="text-xs text-[var(--color-fg-dim)] mt-1.5">
+                Enter the weight of one dumbbell. Choose 2 for a pair or for one
+                entry covering both arms with reps per arm. Choose 1 for a single
+                dumbbell held in both hands or a separate entry for each arm.
+              </p>
             </div>
           )}
 

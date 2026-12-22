@@ -5,7 +5,6 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 RUNTIME_ROOT="${WORKOUT_AUTOMATION_RUNTIME:-$HOME/.workout-tracker-codex-daily}"
-OURA_SOURCE="${WORKOUT_OURA_SOURCE:-$RUNTIME_ROOT/oura-codex-health}"
 LABEL="com.workout-tracker.codex-daily-briefing"
 AWAKE_LABEL="com.workout-tracker.codex-keep-awake"
 AGENTS_DIR="$HOME/Library/LaunchAgents"
@@ -14,7 +13,6 @@ AWAKE_PLIST_TARGET="$AGENTS_DIR/$AWAKE_LABEL.plist"
 DOMAIN="gui/$(id -u)"
 
 LAUNCHCTL="${WORKOUT_LAUNCHCTL:-launchctl}"
-RSYNC="${WORKOUT_RSYNC:-/usr/bin/rsync}"
 PLUTIL="${WORKOUT_PLUTIL:-/usr/bin/plutil}"
 PYTHON="${WORKOUT_PYTHON:-/usr/bin/python3}"
 MV="${WORKOUT_MV:-/bin/mv}"
@@ -22,10 +20,7 @@ LOCK_TIMEOUT_SECONDS="${WORKOUT_INSTALL_LOCK_TIMEOUT_SECONDS:-60}"
 ROLLBACK_FAILURE_EXIT=74
 
 RELEASES_ROOT="$RUNTIME_ROOT/releases"
-OURA_RELEASES_ROOT="$RUNTIME_ROOT/oura-releases"
 ROLLBACK_BUNDLES_ROOT="$RUNTIME_ROOT/rollback-bundles"
-OURA_LIVE="$RUNTIME_ROOT/oura-codex-health"
-OURA_MUTABLE="$RUNTIME_ROOT/oura-mutable"
 CODEX_HOME_TARGET="$RUNTIME_ROOT/codex-home"
 RUNNER_LOCK="$RUNTIME_ROOT/state/runner.lock"
 
@@ -38,16 +33,9 @@ LOADED_TRANSACTION_PHASE=""
 TXN_DIR=""
 RELEASE_ID=""
 NEW_RELEASE_FINAL=""
-NEW_OURA_FINAL=""
 NEW_ROLLBACK_FINAL=""
 OLD_CURRENT_KIND="absent"
 OLD_CURRENT_TARGET=""
-OLD_OURA_KIND="absent"
-OLD_OURA_TARGET=""
-OLD_OURA_LEGACY=""
-OLD_OURA_DIRECTORY_ID=""
-OLD_MUTABLE_PRESENT=0
-OLD_MUTABLE_ID=""
 OLD_CODEX_HOME_PRESENT=0
 OLD_CODEX_HOME_ID=""
 OLD_CREDENTIAL_PRESENT=0
@@ -132,7 +120,6 @@ run_installed_runner() {
     WORKOUT_AUTOMATION_ROOT="$RUNTIME_ROOT" \
     WORKOUT_RELEASE_ROOT="$RUNTIME_ROOT/current" \
     WORKOUT_ENV_FILE="$RUNTIME_ROOT/credentials.env" \
-    WORKOUT_OURA_ROOT="$OURA_LIVE" \
     WORKOUT_CODEX_HOME="$CODEX_HOME_TARGET" \
     WORKOUT_CODEX_MODEL="${WORKOUT_CODEX_MODEL:-gpt-6-astra}" \
     WORKOUT_CODEX_REASONING_EFFORT="${WORKOUT_CODEX_REASONING_EFFORT:-high}" \
@@ -397,93 +384,6 @@ if not isinstance(value, dict):
 PY
 }
 
-mutable_source_root() {
-  if [[ -d "$OURA_MUTABLE" && -f "$OURA_MUTABLE/.env" ]]; then
-    printf '%s\n' "$OURA_MUTABLE"
-    return
-  fi
-  if [[ -e "$OURA_LIVE" || -L "$OURA_LIVE" ]]; then
-    local resolved
-    resolved="$(cd "$OURA_LIVE" 2>/dev/null && pwd -P)" || true
-    if [[ -n "$resolved" && -f "$resolved/.env" ]]; then
-      printf '%s\n' "$resolved"
-      return
-    fi
-  fi
-  printf '%s\n' "$OURA_SOURCE"
-}
-
-stage_oura_mutable() {
-  local target="$1"
-  local source
-  source="$(mutable_source_root)"
-  if [[ ! -f "$source/.env" || ! -f "$source/data/oura_health.sqlite3" ]]; then
-    echo "Oura credentials or database are missing from $source" >&2
-    return 1
-  fi
-  mkdir -p "$target/data" "$target/reports"
-  chmod 700 "$target" "$target/data" "$target/reports"
-  atomic_install_file "$source/.env" "$target/.env" 600
-  run_tracked "$RSYNC" -a --delete "$source/data/" "$target/data/"
-  if [[ -d "$source/reports" ]]; then
-    run_tracked "$RSYNC" -a --delete "$source/reports/" "$target/reports/"
-  fi
-  run_tracked /bin/chmod -R go-rwx "$target"
-  chmod 600 "$target/.env" "$target/data/oura_health.sqlite3"
-  run_tracked "$PYTHON" - "$target/data/oura_health.sqlite3" <<'PY'
-import sqlite3
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-uri = f"file:{path}?mode=ro"
-with sqlite3.connect(uri, uri=True) as database:
-    result = database.execute("PRAGMA quick_check").fetchone()
-if not result or result[0] != "ok":
-    raise SystemExit("Staged Oura database failed PRAGMA quick_check")
-PY
-}
-
-stage_oura_code() {
-  local target="$1"
-  if [[ ! -d "$OURA_SOURCE" ]]; then
-    echo "Missing Oura companion project: $OURA_SOURCE" >&2
-    return 1
-  fi
-  mkdir -p "$target"
-  run_tracked "$RSYNC" -a --delete \
-    --exclude '.env' \
-    --exclude 'data/' \
-    --exclude 'reports/' \
-    --exclude '__pycache__/' \
-    --exclude '.git/' \
-    --exclude '.venv/' \
-    "$OURA_SOURCE/" "$target/"
-  ln -s "$OURA_MUTABLE/.env" "$target/.env"
-  ln -s "$OURA_MUTABLE/data" "$target/data"
-  ln -s "$OURA_MUTABLE/reports" "$target/reports"
-  run_tracked /bin/chmod -R go-rwx "$target"
-  if [[ ! -f "$target/oura_health/__main__.py" ]]; then
-    echo "Staged Oura code is missing oura_health/__main__.py" >&2
-    return 1
-  fi
-  run_tracked "$PYTHON" - "$target" <<'PY'
-import ast
-import sys
-from pathlib import Path
-
-root = Path(sys.argv[1])
-files = list(root.rglob("*.py"))
-if not files:
-    raise SystemExit("Staged Oura code contains no Python files")
-for path in files:
-    ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-PY
-  if [[ -f "$target/run_daily.sh" ]]; then
-    run_tracked /bin/bash -n "$target/run_daily.sh"
-  fi
-}
-
 # Modules of the supervisor package. Listed explicitly rather than globbed so a
 # file added to the source tree but never reviewed cannot be staged, and so a
 # file deleted upstream fails the release loudly instead of leaving a stale copy
@@ -497,7 +397,6 @@ BRIEFING_MODULES=(
   safety.py
   textutil.py
   measurement.py
-  recovery.py
   cloudclient.py
   evidence.py
   memory.py
@@ -512,7 +411,7 @@ BRIEFING_MODULES=(
 # Pinned here as well as in briefing/constants.py so a release whose guide file
 # and code disagree about the version fails the install rather than shipping a
 # prompt that claims guidance it does not carry.
-EVIDENCE_GUIDE_VERSION="2026-09-08-shared-evidence-guide-v1"
+EVIDENCE_GUIDE_VERSION="2026-12-14-training-only-v2"
 
 RELEASE_IMPORT_CHECK='
 import daily_briefing_runner as runner
@@ -592,24 +491,6 @@ snapshot_live_state() {
     return 1
   fi
 
-  if [[ -L "$OURA_LIVE" ]]; then
-    OLD_OURA_KIND="symlink"
-    OLD_OURA_TARGET="$(readlink "$OURA_LIVE")"
-  elif [[ -d "$OURA_LIVE" ]]; then
-    OLD_OURA_KIND="directory"
-    OLD_OURA_DIRECTORY_ID="$(path_identity "$OURA_LIVE")"
-  elif [[ -e "$OURA_LIVE" ]]; then
-    echo "$OURA_LIVE must be a directory or symlink." >&2
-    return 1
-  fi
-
-  if [[ -d "$OURA_MUTABLE" ]]; then
-    OLD_MUTABLE_PRESENT=1
-    OLD_MUTABLE_ID="$(path_identity "$OURA_MUTABLE")"
-  elif [[ -e "$OURA_MUTABLE" || -L "$OURA_MUTABLE" ]]; then
-    echo "$OURA_MUTABLE must be a directory before update." >&2
-    return 1
-  fi
   if [[ -d "$CODEX_HOME_TARGET" ]]; then
     OLD_CODEX_HOME_PRESENT=1
     OLD_CODEX_HOME_ID="$(path_identity "$CODEX_HOME_TARGET")"
@@ -668,18 +549,13 @@ stage_rollback_bundle() {
     "$release_id" \
     "$OLD_CURRENT_KIND" \
     "$OLD_CURRENT_TARGET" \
-    "$OLD_OURA_KIND" \
-    "$OLD_OURA_TARGET" \
-    "$OLD_OURA_LEGACY" \
-    "$OLD_OURA_DIRECTORY_ID" \
     "$OLD_DAILY_PLIST_PRESENT" \
     "$OLD_AWAKE_PLIST_PRESENT" \
     "$DAILY_WAS_LOADED" \
     "$AWAKE_WAS_LOADED" \
     "$OLD_DAILY_DISABLED" \
     "$OLD_AWAKE_DISABLED" \
-    "$NEW_RELEASE_FINAL" \
-    "$NEW_OURA_FINAL" <<'PY'
+    "$NEW_RELEASE_FINAL" <<'PY'
 import datetime as dt
 import json
 import sys
@@ -690,10 +566,6 @@ from pathlib import Path
     release_id,
     current_kind,
     current_target,
-    oura_kind,
-    oura_target,
-    oura_legacy,
-    oura_directory_id,
     daily_plist_present,
     awake_plist_present,
     daily_agent_loaded,
@@ -701,24 +573,16 @@ from pathlib import Path
     daily_agent_disabled,
     awake_agent_disabled,
     replacement_release,
-    replacement_oura_release,
 ) = sys.argv[1:]
 metadata = {
-    "bundleVersion": 1,
+    "bundleVersion": 2,
     "createdAt": dt.datetime.now(dt.timezone.utc).isoformat(),
     "replacement": {
         "id": release_id,
         "release": replacement_release,
-        "ouraRelease": replacement_oura_release,
     },
     "previous": {
         "release": {"kind": current_kind, "target": current_target or None},
-        "ouraRelease": {
-            "kind": oura_kind,
-            "target": oura_target or None,
-            "legacyPath": oura_legacy or None,
-            "directoryIdentity": oura_directory_id or None,
-        },
         "plists": {
             "daily": "daily.plist" if int(daily_plist_present) else None,
             "keepAwake": "awake.plist" if int(awake_plist_present) else None,
@@ -746,16 +610,9 @@ write_transaction_state() {
     "$phase" \
     "$RELEASE_ID" \
     "$NEW_RELEASE_FINAL" \
-    "$NEW_OURA_FINAL" \
     "$NEW_ROLLBACK_FINAL" \
     "$OLD_CURRENT_KIND" \
     "$OLD_CURRENT_TARGET" \
-    "$OLD_OURA_KIND" \
-    "$OLD_OURA_TARGET" \
-    "$OLD_OURA_LEGACY" \
-    "$OLD_OURA_DIRECTORY_ID" \
-    "$OLD_MUTABLE_PRESENT" \
-    "$OLD_MUTABLE_ID" \
     "$OLD_CODEX_HOME_PRESENT" \
     "$OLD_CODEX_HOME_ID" \
     "$OLD_CREDENTIAL_PRESENT" \
@@ -775,16 +632,9 @@ from pathlib import Path
     phase,
     release_id,
     new_release,
-    new_oura,
     new_rollback,
     old_current_kind,
     old_current_target,
-    old_oura_kind,
-    old_oura_target,
-    old_oura_legacy,
-    old_oura_directory_id,
-    old_mutable_present,
-    old_mutable_id,
     old_codex_home_present,
     old_codex_home_id,
     old_credential_present,
@@ -796,24 +646,15 @@ from pathlib import Path
     old_awake_disabled,
 ) = sys.argv[1:]
 state = {
-    "transactionVersion": 1,
+    "transactionVersion": 2,
     "phase": phase,
     "releaseId": release_id,
     "new": {
         "release": new_release,
-        "ouraRelease": new_oura,
         "rollbackBundle": new_rollback,
     },
     "old": {
         "current": {"kind": old_current_kind, "target": old_current_target},
-        "oura": {
-            "kind": old_oura_kind,
-            "target": old_oura_target,
-            "legacy": old_oura_legacy,
-            "directoryIdentity": old_oura_directory_id,
-        },
-        "mutablePresent": bool(int(old_mutable_present)),
-        "mutableIdentity": old_mutable_id,
         "codexHomePresent": bool(int(old_codex_home_present)),
         "codexHomeIdentity": old_codex_home_id,
         "credentialPresent": bool(int(old_credential_present)),
@@ -848,7 +689,7 @@ import sys
 from pathlib import Path
 
 state = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-if state.get("transactionVersion") != 1:
+if state.get("transactionVersion") != 2:
     raise SystemExit("Unsupported interrupted transaction version")
 old = state["old"]
 new = state["new"]
@@ -856,16 +697,9 @@ values = [
     state["phase"],
     state["releaseId"],
     new["release"],
-    new["ouraRelease"],
     new["rollbackBundle"],
     old["current"]["kind"],
     old["current"].get("target") or "",
-    old["oura"]["kind"],
-    old["oura"].get("target") or "",
-    old["oura"].get("legacy") or "",
-    old["oura"].get("directoryIdentity") or "",
-    int(bool(old["mutablePresent"])),
-    old.get("mutableIdentity") or "",
     int(bool(old["codexHomePresent"])),
     old.get("codexHomeIdentity") or "",
     int(bool(old["credentialPresent"])),
@@ -880,32 +714,25 @@ for value in values:
     print(value)
 PY
   ) || return 1
-  if [[ "${#fields[@]}" -ne 22 ]]; then
+  if [[ "${#fields[@]}" -ne 15 ]]; then
     echo "Interrupted transaction metadata is incomplete: $state_path" >&2
     return 1
   fi
+  LOADED_TRANSACTION_PHASE="${fields[0]}"
   RELEASE_ID="${fields[1]}"
   NEW_RELEASE_FINAL="${fields[2]}"
-  NEW_OURA_FINAL="${fields[3]}"
-  NEW_ROLLBACK_FINAL="${fields[4]}"
-  OLD_CURRENT_KIND="${fields[5]}"
-  OLD_CURRENT_TARGET="${fields[6]}"
-  OLD_OURA_KIND="${fields[7]}"
-  OLD_OURA_TARGET="${fields[8]}"
-  OLD_OURA_LEGACY="${fields[9]}"
-  OLD_OURA_DIRECTORY_ID="${fields[10]}"
-  OLD_MUTABLE_PRESENT="${fields[11]}"
-  OLD_MUTABLE_ID="${fields[12]}"
-  OLD_CODEX_HOME_PRESENT="${fields[13]}"
-  OLD_CODEX_HOME_ID="${fields[14]}"
-  OLD_CREDENTIAL_PRESENT="${fields[15]}"
-  OLD_DAILY_PLIST_PRESENT="${fields[16]}"
-  OLD_AWAKE_PLIST_PRESENT="${fields[17]}"
-  DAILY_WAS_LOADED="${fields[18]}"
-  AWAKE_WAS_LOADED="${fields[19]}"
-  OLD_DAILY_DISABLED="${fields[20]}"
-  OLD_AWAKE_DISABLED="${fields[21]}"
-  LOADED_TRANSACTION_PHASE="${fields[0]}"
+  NEW_ROLLBACK_FINAL="${fields[3]}"
+  OLD_CURRENT_KIND="${fields[4]}"
+  OLD_CURRENT_TARGET="${fields[5]}"
+  OLD_CODEX_HOME_PRESENT="${fields[6]}"
+  OLD_CODEX_HOME_ID="${fields[7]}"
+  OLD_CREDENTIAL_PRESENT="${fields[8]}"
+  OLD_DAILY_PLIST_PRESENT="${fields[9]}"
+  OLD_AWAKE_PLIST_PRESENT="${fields[10]}"
+  DAILY_WAS_LOADED="${fields[11]}"
+  AWAKE_WAS_LOADED="${fields[12]}"
+  OLD_DAILY_DISABLED="${fields[13]}"
+  OLD_AWAKE_DISABLED="${fields[14]}"
 }
 
 path_present() {
@@ -945,70 +772,6 @@ restore_current_link() {
   else
     recovery_error "current release is unexpected; it was not removed"
   fi
-}
-
-restore_oura_link() {
-  local live="$OURA_LIVE"
-  local live_id=""
-  local legacy_id=""
-  rm -f "$live.next-$$"
-  case "$OLD_OURA_KIND" in
-    symlink)
-      if symlink_points_to "$live" "$OLD_OURA_TARGET"; then
-        return
-      fi
-      if ! path_present "$live" || symlink_points_to "$live" "$NEW_OURA_FINAL"; then
-        if ! atomic_symlink "$OLD_OURA_TARGET" "$live"; then
-          recovery_error "could not restore the previous Oura release link"
-        fi
-      else
-        recovery_error "Oura release has an unexpected target; it was not overwritten"
-      fi
-      ;;
-    directory)
-      if [[ -d "$live" && ! -L "$live" ]]; then
-        live_id="$(path_identity "$live" 2>/dev/null)"
-        if [[ "$live_id" != "$OLD_OURA_DIRECTORY_ID" ]]; then
-          recovery_error "the live Oura directory is not the recorded previous directory"
-        fi
-        return
-      fi
-      if [[ -n "$OLD_OURA_LEGACY" ]] && path_present "$OLD_OURA_LEGACY"; then
-        legacy_id="$(path_identity "$OLD_OURA_LEGACY" 2>/dev/null)"
-      fi
-      if [[ "$legacy_id" != "$OLD_OURA_DIRECTORY_ID" ]]; then
-        recovery_error "the previous Oura directory backup is missing or has changed"
-        return
-      fi
-      if path_present "$live"; then
-        if symlink_points_to "$live" "$NEW_OURA_FINAL"; then
-          if ! rm -f "$live"; then
-            recovery_error "could not remove the replacement Oura link"
-            return
-          fi
-        else
-          recovery_error "the live Oura path is unexpected; it was not removed"
-          return
-        fi
-      fi
-      if ! run_tracked "$MV" "$OLD_OURA_LEGACY" "$live"; then
-        recovery_error "could not move the previous Oura directory back into place"
-      fi
-      ;;
-    absent)
-      if ! path_present "$live"; then
-        return
-      fi
-      if symlink_points_to "$live" "$NEW_OURA_FINAL"; then
-        rm -f "$live" || recovery_error "could not remove the replacement Oura link"
-      else
-        recovery_error "an unexpected Oura path exists; it was not removed"
-      fi
-      ;;
-    *)
-      recovery_error "the recorded previous Oura path kind is invalid"
-      ;;
-  esac
 }
 
 restore_moved_tree() {
@@ -1145,16 +908,12 @@ verify_agent() {
 }
 
 remove_replacement_artifacts() {
-  if symlink_points_to "$RUNTIME_ROOT/current" "$NEW_RELEASE_FINAL" || \
-     symlink_points_to "$OURA_LIVE" "$NEW_OURA_FINAL"; then
-    recovery_error "replacement releases are still live and were retained"
+  if symlink_points_to "$RUNTIME_ROOT/current" "$NEW_RELEASE_FINAL"; then
+    recovery_error "the replacement release is still live and was retained"
     return
   fi
   if [[ -n "$NEW_RELEASE_FINAL" ]] && path_present "$NEW_RELEASE_FINAL"; then
     rm -rf "$NEW_RELEASE_FINAL" || recovery_error "could not remove the replacement app release"
-  fi
-  if [[ -n "$NEW_OURA_FINAL" ]] && path_present "$NEW_OURA_FINAL"; then
-    rm -rf "$NEW_OURA_FINAL" || recovery_error "could not remove the replacement Oura release"
   fi
   if [[ -n "$NEW_ROLLBACK_FINAL" ]] && path_present "$NEW_ROLLBACK_FINAL"; then
     rm -rf "$NEW_ROLLBACK_FINAL" || recovery_error "could not remove the failed rollback bundle"
@@ -1189,11 +948,6 @@ rollback_install() {
   fi
 
   restore_current_link
-  restore_oura_link
-  restore_moved_tree \
-    "$OLD_MUTABLE_PRESENT" "$OLD_MUTABLE_ID" \
-    "$TXN_DIR/backup/oura-mutable" "$OURA_MUTABLE" "$TXN_DIR/oura-mutable" \
-    "Oura mutable data"
   restore_moved_tree \
     "$OLD_CODEX_HOME_PRESENT" "$OLD_CODEX_HOME_ID" \
     "$TXN_DIR/backup/codex-home" "$CODEX_HOME_TARGET" "$TXN_DIR/codex-home" \
@@ -1272,16 +1026,9 @@ reset_transaction_globals() {
   TXN_DIR=""
   RELEASE_ID=""
   NEW_RELEASE_FINAL=""
-  NEW_OURA_FINAL=""
   NEW_ROLLBACK_FINAL=""
   OLD_CURRENT_KIND="absent"
   OLD_CURRENT_TARGET=""
-  OLD_OURA_KIND="absent"
-  OLD_OURA_TARGET=""
-  OLD_OURA_LEGACY=""
-  OLD_OURA_DIRECTORY_ID=""
-  OLD_MUTABLE_PRESENT=0
-  OLD_MUTABLE_ID=""
   OLD_CODEX_HOME_PRESENT=0
   OLD_CODEX_HOME_ID=""
   OLD_CREDENTIAL_PRESENT=0
@@ -1297,23 +1044,26 @@ recover_interrupted_transactions() {
   local interrupted=""
   local inferred_id=""
   local inferred_release=""
-  local inferred_oura=""
   local inferred_bundle=""
   shopt -s nullglob
   for interrupted in "$RUNTIME_ROOT"/.install-*; do
     [[ -d "$interrupted" ]] || continue
+    # Earlier transactions could also hold backups for a companion app.
+    # Only the installer that created those transactions can restore them.
+    if [[ ! "${interrupted##*/}" =~ ^\.install-v2-[0-9]{8}T[0-9]{6}-[0-9]+$ ]]; then
+      echo "Legacy install transaction retained at $interrupted. Recover it with the previous installer before updating." >&2
+      return "$ROLLBACK_FAILURE_EXIT"
+    fi
     TXN_DIR="$interrupted"
     if [[ ! -f "$TXN_DIR/transaction.json" ]]; then
-      inferred_id="${TXN_DIR##*/.install-}"
+      inferred_id="${TXN_DIR##*/.install-v2-}"
       inferred_release="$RELEASES_ROOT/$inferred_id"
-      inferred_oura="$OURA_RELEASES_ROOT/$inferred_id"
       inferred_bundle="$ROLLBACK_BUNDLES_ROOT/$inferred_id"
-      if symlink_points_to "$RUNTIME_ROOT/current" "$inferred_release" || \
-         symlink_points_to "$OURA_LIVE" "$inferred_oura"; then
+      if symlink_points_to "$RUNTIME_ROOT/current" "$inferred_release"; then
         echo "Interrupted transaction has no recovery metadata and still appears live: $TXN_DIR" >&2
         return "$ROLLBACK_FAILURE_EXIT"
       fi
-      rm -rf "$inferred_release" "$inferred_oura" "$inferred_bundle" "$TXN_DIR" || {
+      rm -rf "$inferred_release" "$inferred_bundle" "$TXN_DIR" || {
         echo "Could not remove an incomplete pre-switch transaction: $TXN_DIR" >&2
         return "$ROLLBACK_FAILURE_EXIT"
       }
@@ -1326,9 +1076,8 @@ recover_interrupted_transactions() {
       return "$ROLLBACK_FAILURE_EXIT"
     fi
     if [[ "$LOADED_TRANSACTION_PHASE" == "committed" ]]; then
-      if ! symlink_points_to "$RUNTIME_ROOT/current" "$NEW_RELEASE_FINAL" || \
-         ! symlink_points_to "$OURA_LIVE" "$NEW_OURA_FINAL"; then
-        echo "Committed transaction metadata does not match the live releases: $TXN_DIR" >&2
+      if ! symlink_points_to "$RUNTIME_ROOT/current" "$NEW_RELEASE_FINAL"; then
+        echo "Committed transaction metadata does not match the live release: $TXN_DIR" >&2
         return "$ROLLBACK_FAILURE_EXIT"
       fi
       rm -rf "$TXN_DIR" || return "$ROLLBACK_FAILURE_EXIT"
@@ -1354,9 +1103,9 @@ recover_interrupted_transactions() {
 }
 
 install_or_update() {
-  mkdir -p "$RUNTIME_ROOT" "$RELEASES_ROOT" "$OURA_RELEASES_ROOT" "$ROLLBACK_BUNDLES_ROOT" \
+  mkdir -p "$RUNTIME_ROOT" "$RELEASES_ROOT" "$ROLLBACK_BUNDLES_ROOT" \
     "$RUNTIME_ROOT/logs" "$RUNTIME_ROOT/state"
-  chmod 700 "$RUNTIME_ROOT" "$RELEASES_ROOT" "$OURA_RELEASES_ROOT" "$ROLLBACK_BUNDLES_ROOT" \
+  chmod 700 "$RUNTIME_ROOT" "$RELEASES_ROOT" "$ROLLBACK_BUNDLES_ROOT" \
     "$RUNTIME_ROOT/logs" "$RUNTIME_ROOT/state"
   trap 'transaction_signal 130 INT' INT
   trap 'transaction_signal 143 TERM' TERM
@@ -1365,29 +1114,22 @@ install_or_update() {
   reset_transaction_globals
 
   RELEASE_ID="$(date '+%Y%m%dT%H%M%S')-$$"
-  TXN_DIR="$RUNTIME_ROOT/.install-$RELEASE_ID"
+  TXN_DIR="$RUNTIME_ROOT/.install-v2-$RELEASE_ID"
   mkdir -p "$TXN_DIR"
   chmod 700 "$TXN_DIR"
   trap finish_transaction EXIT
 
   stage_runtime_credential "$TXN_DIR/credentials.env"
   stage_codex_home "$TXN_DIR/codex-home"
-  stage_oura_mutable "$TXN_DIR/oura-mutable"
-  stage_oura_code "$TXN_DIR/oura-release"
   stage_release "$TXN_DIR/release"
   render_plist "$SCRIPT_DIR/com.workout-tracker.codex-daily-briefing.plist" "$TXN_DIR/daily.plist"
   render_plist "$SCRIPT_DIR/com.workout-tracker.codex-keep-awake.plist" "$TXN_DIR/awake.plist"
   snapshot_live_state
 
   NEW_RELEASE_FINAL="$RELEASES_ROOT/$RELEASE_ID"
-  NEW_OURA_FINAL="$OURA_RELEASES_ROOT/$RELEASE_ID"
   NEW_ROLLBACK_FINAL="$ROLLBACK_BUNDLES_ROOT/$RELEASE_ID"
-  if [[ "$OLD_OURA_KIND" == "directory" ]]; then
-    OLD_OURA_LEGACY="$OURA_RELEASES_ROOT/legacy-$RELEASE_ID"
-  fi
   stage_rollback_bundle "$TXN_DIR/rollback-bundle" "$RELEASE_ID"
   run_tracked "$MV" "$TXN_DIR/release" "$NEW_RELEASE_FINAL"
-  run_tracked "$MV" "$TXN_DIR/oura-release" "$NEW_OURA_FINAL"
   run_tracked "$MV" "$TXN_DIR/rollback-bundle" "$NEW_ROLLBACK_FINAL"
   write_transaction_state prepared
 
@@ -1397,11 +1139,6 @@ install_or_update() {
   bootout_if_loaded "$DOMAIN/$AWAKE_LABEL"
   write_transaction_state switching
 
-  if [[ "$OLD_MUTABLE_PRESENT" -eq 1 ]]; then
-    run_tracked "$MV" "$OURA_MUTABLE" "$TXN_DIR/backup/oura-mutable"
-  fi
-  run_tracked "$MV" "$TXN_DIR/oura-mutable" "$OURA_MUTABLE"
-
   if [[ "$OLD_CODEX_HOME_PRESENT" -eq 1 ]]; then
     run_tracked "$MV" "$CODEX_HOME_TARGET" "$TXN_DIR/backup/codex-home"
   fi
@@ -1410,15 +1147,13 @@ install_or_update() {
   atomic_install_file "$TXN_DIR/credentials.env" "$RUNTIME_ROOT/credentials.env" 600
   atomic_symlink "$NEW_RELEASE_FINAL" "$RUNTIME_ROOT/current"
 
-  if [[ "$OLD_OURA_KIND" == "directory" ]]; then
-    run_tracked "$MV" "$OURA_LIVE" "$OLD_OURA_LEGACY"
-  fi
-  atomic_symlink "$NEW_OURA_FINAL" "$OURA_LIVE"
-
   mkdir -p "$AGENTS_DIR"
   atomic_install_file "$TXN_DIR/daily.plist" "$PLIST_TARGET" 600
   atomic_install_file "$TXN_DIR/awake.plist" "$AWAKE_PLIST_TARGET" 600
-  run_tracked /bin/chmod -R go-rwx "$RUNTIME_ROOT"
+  # Keep permissions private on managed trees only. Other data in the
+  # runtime root belongs to previous installations and stays untouched.
+  run_tracked /bin/chmod -R go-rwx "$RELEASES_ROOT" "$ROLLBACK_BUNDLES_ROOT" \
+    "$RUNTIME_ROOT/logs" "$RUNTIME_ROOT/state" "$CODEX_HOME_TARGET"
   write_transaction_state switched
 
   run_installed_runner --doctor

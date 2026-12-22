@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Brain, Plus, Save, X } from 'lucide-react'
+import { Brain, NotebookPen, Save, X } from 'lucide-react'
 import { addAiNote, ensureAiMemorySettings } from '../db/repositories/aiMemory'
 import { ErrorAlert, Toast, type ToastNotice } from './Feedback'
 
@@ -56,11 +56,10 @@ export function QuickAiNoteCard() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="card-tight w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-[var(--color-surface-2)] transition-colors"
+          className="flex w-full min-h-12 items-center gap-3 rounded-xl px-1.5 text-left font-medium hover:bg-[var(--color-surface-2)]"
         >
-          <Brain size={17} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="font-semibold flex-1">Add AI note</span>
-          <Plus size={17} className="shrink-0 text-[var(--color-fg-faint)]" />
+          <NotebookPen size={18} aria-hidden className="shrink-0 text-[var(--color-fg-dim)]" />
+          Add AI note
         </button>
       ) : (
         <section className="card p-3 space-y-2">

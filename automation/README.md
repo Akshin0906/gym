@@ -15,21 +15,21 @@ The job deliberately separates trusted operations from model reasoning:
 1. A Python supervisor acquires an OS-released file lock.
 2. It retries compatible pending uploads, validates the current cloud snapshot,
    and reuses an existing same-day briefing only when the snapshot, runner,
-   validator, prompt, packet schema, configured model, reasoning effort, and a
-   secret-free fingerprint of the newly sanitized recovery inputs all match the
-   current contract. A stale/unavailable-to-fresh or materially changed fresh
-   recovery record therefore regenerates even when workout data are unchanged.
-3. It refreshes Oura through the local OAuth companion and sanitizes recovery data.
-4. It fetches the existing Codex-owned training memory.
-5. It constructs a bounded, deduplicated `briefingEvidencePacket` for today's
-   decision and a separate candidate-scoped `memorySourcePacket` for memory
-   creation. The full workout database remains canonical storage outside the
-   model context.
-6. It invokes `codex exec` with ChatGPT subscription authentication.
-7. Codex runs from an automation-only `CODEX_HOME` with web search and every currently exposed tool-bearing feature disabled, and receives no app secrets or Oura tokens.
-8. Codex returns one JSON object constrained by `codex_daily_briefing_output_schema.json`.
-9. The supervisor deterministically owns evidence selection, memory state/provenance, trusted metadata, the Oura summary, and snapshot-age warnings; it audits the Codex JSONL stream for tool use, then spools the result.
-10. One server-side transaction compare-and-sets both the snapshot timestamp and memory revision before writing memory plus the briefing; the supervisor verifies the committed reads.
+   validator, prompt, packet schema, configured model, and reasoning effort
+   all match.
+3. It fetches the existing Codex-owned training memory.
+4. It builds a bounded `briefingEvidencePacket` from training records and a
+   separate `memorySourcePacket` for memory creation. The full workout database
+   stays outside the model context.
+5. It invokes `codex exec` with ChatGPT subscription authentication.
+6. Codex runs in a dedicated `CODEX_HOME` with web search and tools disabled.
+   It receives no app secrets.
+7. Codex returns JSON constrained by `codex_daily_briefing_output_schema.json`.
+8. The supervisor validates evidence, memory provenance, metadata and snapshot
+   age. It audits the Codex JSONL stream for tool use and spools the result.
+9. A single server transaction checks both the snapshot timestamp and memory
+   revision before writing memory and the briefing. The supervisor reads the
+   committed records to verify them.
 
 If upload fails after generation, later same-day or next-day launches retry the
 version-bound spool rather than consuming another Codex turn. A changed cloud
@@ -47,8 +47,8 @@ supervisor projects canonical data into two purpose-separated inputs:
   eligible for today, otherwise the next rotated programmed session. It also
   retains bounded recent safety evidence with explicit timestamps, up to three
   recent complete workout episodes, up to three same-exercise comparators per
-  scheduled movement, explicit missingness and subjective-signal contradictions, one
-  deduplicated recovery view, and non-overlapping older summaries or notes.
+  scheduled movement, explicit missingness and subjective-signal contradictions,
+  and non-overlapping older summaries or notes.
 - `memorySourcePacket` contains only the source records, notes, summaries, and
   references required by `supervisorCandidatePlan`. Its periodic-candidate
   digests aggregate all canonical session sources while retaining at most four
@@ -58,8 +58,8 @@ supervisor projects canonical data into two purpose-separated inputs:
   the daily decision.
 
 Each citable domain atom has an internal `evidenceId`; its `sourceStoryId`
-groups representations derived from the same session, note, summary, or
-recovery record. This prevents one record from masquerading as repeated
+groups representations derived from the same session, note, or summary.
+This prevents one record from masquerading as repeated
 evidence. Distinct atoms in one story can still describe different domains,
 but repetition requires distinct source stories. Recent intervals use compact
 session episodes. The older-summary selector preserves recent 14-day detail
@@ -104,8 +104,8 @@ event necessarily happened at the edit time.
 
 The model-input data budget is 48,000 serialized UTF-8 bytes and the full prompt
 budget is 81,920 bytes. Selected safety evidence, the current resumable or next
-programmed session, up to three available compact recent episodes, and the
-recovery lane remain mandatory. If that bounded core cannot fit, generation
+programmed session and up to three available compact recent episodes
+remain mandatory. If that bounded core cannot fit, generation
 fails closed. Optional
 older summaries are removed first while preserving the newest summary of each
 horizon when possible. The supervisor then defers whole periodic memory
@@ -136,24 +136,12 @@ is intentionally conservative:
 - Resistance-training advice favors consistent progressive training and does
   not presume that advanced or failure-based techniques are necessary, in line
   with the [2026 ACSM position stand](https://pubmed.ncbi.nlm.nih.gov/41843416/).
-- Recent session feedback is considered before a wearable score. A broad
+- The briefing uses pre-workout check-ins and post-workout feedback. A broad
   [systematic review of athlete monitoring](https://pubmed.ncbi.nlm.nih.gov/26423706/)
   found subjective well-being measures often more sensitive and consistent
   than common objective markers; the app's own feedback sliders are useful
   context, not independently validated clinical measures.
-- Oura total sleep and readiness are supporting context only. The
-  [AASM/SRS consensus](https://www.aasm.org/resources/pdf/adultsleepdurationconsensus.pdf)
-  recommends at least seven hours of habitual sleep for adults, while consumer
-  wearables remain estimates with device-level variability in a
-  [2026 systematic review](https://pubmed.ncbi.nlm.nih.gov/42175611/).
-- Oura daily summaries are freshness-checked by their `day` in Pacific time,
-  because the API's midnight-UTC timestamps identify a calendar day rather
-  than the time a score was measured. An actual sleep-end timestamp is retained
-  when available.
-- The supervisor, not the model, supplies the neutral Oura sentence and any
-  stale-snapshot warning. A current reading is never described as proof of good
-  recovery, and no proprietary score alone selects `light`, `deload`, or
-  `rest`.
+- The supervisor adds a warning when the cloud snapshot is stale.
 
 The model evaluates evidence by domain rather than producing a weighted
 readiness score. This follows the IOC consensus that monitoring should combine
@@ -165,13 +153,12 @@ health symptoms rather than rely on one marker
 2. Same-exercise performance and completed exposure are the primary progression evidence.
 3. Per-set and whole-session RPE jointly describe one internal-effort domain.
 4. Pre-workout recovery, perceived performance, and user context describe one subjective state/outcome domain.
-5. Oura sleep and readiness form one supporting wearable domain.
-6. Repeated comparable exposures and non-overlapping summaries describe long-term adaptation.
+5. Repeated comparable exposures and non-overlapping summaries describe long-term adaptation.
 
 Correlated fields are not independent votes: load, reps, sets, and volume from
 one session are one external-work story; set RPE and session RPE are one effort
-story; logged and perceived performance are two views of one outcome; Oura
-sleep and readiness are one wearable story. A raw workout and a summary derived
+story; logged and perceived performance are two views of one outcome.
+A raw workout and a summary derived
 from it are correlated history, not independent votes. Missing or skipped data
 are unknown, not neutral. Material disagreement is preserved rather than
 averaged away, and mixed, sparse, stale, or non-comparable evidence defaults to
@@ -224,7 +211,7 @@ seven-day stopped-pain evidence or an eligible current/same-day unresolved red
 flag. Sparse or mixed evidence remains `normal`, which may carry no supporting
 ID. The 7-day, 90-day, and 3% thresholds are conservative product eligibility
 guardrails, not validated clinical or physiological cutoffs; passing one
-permits but never compels a mode. Oura alone never changes the mode.
+permits but never compels a mode.
 
 ## Schedule
 
@@ -236,31 +223,26 @@ snapshot and the current runner, validator, prompt, packet, model, and reasoning
 contract. If the snapshot or contract changes later that day, the next
 scheduled check replaces the older briefing automatically.
 
-When Oura is stale or unavailable before noon, the early runs wait for the next
-catch-up instead of permanently publishing a recovery-blind briefing. At noon
-or later, the workout-only fallback is allowed so the day still receives an
-insight.
+The first scheduled run can generate as soon as it has a usable workout
+snapshot. Check-ins are optional. Missing feedback remains unknown.
 
 ## Install or update
 
-The daily briefing optionally consumes a separate local Oura companion checkout.
-Point the first install at that checkout; later updates can reuse the staged copy
-under the private runtime directory.
+The installer uses the project's cloud automation secret and the local Codex
+login. It stages a self-contained release with its own private state.
 
 ```bash
-WORKOUT_OURA_SOURCE=/absolute/path/to/oura-codex-health \
-  ./automation/manage_daily_briefing.sh install
+./automation/manage_daily_briefing.sh install
 ```
 
 The same command with `update` stages and validates a new release, coordinates
 with the runner lock, reloads both launch agents with `bootout --wait`, and
-rolls back a failed doctor/reload. Mutable Oura credentials, its rotating OAuth
-database, and reports are preserved across updates.
+rolls back a failed doctor or reload check.
 
 Useful commands:
 
 ```bash
-# Verify the Codex binary, ChatGPT login, credentials, Oura state, and files.
+# Verify the Codex binary, ChatGPT login, credentials and files.
 ./automation/manage_daily_briefing.sh doctor
 
 # Show the durable runner status and both launch agents.
@@ -282,7 +264,7 @@ Useful commands:
 
 `daily_briefing_runner.py` is the entry point and owns everything that touches
 the outside world: configuration and credential loading, process supervision and
-signal handling, the Oura subprocess, Codex invocation and its JSONL audit,
+signal handling, Codex invocation and its JSONL audit,
 locking, logging, and the `run`/`doctor` command surface. The parts that are
 pure data handling live in the `briefing/` package next to it:
 
@@ -294,7 +276,6 @@ pure data handling live in the `briefing/` package next to it:
 | `models.py` | Dataclasses passed between stages |
 | `textutil.py` | Bounded text handling, evidence ids, byte accounting |
 | `measurement.py` | One-rep-max, rep ranges, load conventions |
-| `recovery.py` | Oura sanitisation, freshness policy, fingerprints |
 | `cloudclient.py` | Authenticated cloud client that rejects redirects |
 | `evidence.py` | Bounded evidence packet construction |
 | `memory.py` | Trusted memory state and candidate derivation |
@@ -333,7 +314,6 @@ Private runtime data lives under `~/.workout-tracker-codex-daily`:
 - `current`: atomic symlink to the active immutable release.
 - `codex-home`: automation-only ChatGPT authentication and allowlisted Codex runtime state. Codex necessarily materializes its bundled `skills/.system` descriptions and private SQLite/cache files even for ephemeral runs; personal instructions, user skills, plugins, memory folders, config, symlinks, and unknown top-level state remain forbidden.
 - `credentials.env`: only `CLOUD_AUTOMATION_SECRET`, mode `0600`.
-- `oura-codex-health`: symlink to immutable Oura code; `.env`, database, and reports resolve to the private mutable store.
 - `rollback-bundles`: retained prior release/plist metadata for recovery.
 - `state/status.json`: sanitized operational status.
 - `state/spool`: validated results awaiting upload.
@@ -344,20 +324,22 @@ The runtime tree is restricted to the current macOS user. Successful Codex
 event streams are summarized into a content-free audit record before deletion,
 and old logs/run artifacts are pruned automatically.
 
-The audited bundled system skills are disabled individually by path, and the
-accepted bundle directory names are exact rather than open-ended. They are not
-copied from the personal Codex home. Both the original six-skill bundle and the
-five-skill bundle shipped by Codex CLI 0.165 (without `plugin-creator`) are
-accepted; arbitrary subsets and unknown additions still fail closed. If a later
-Codex build changes that bundle, the run fails closed until the automation is
-reviewed. Tool-bearing feature
+The dedicated Codex home accepts the CLI's `auth.lock` only as a regular file.
+The runner accepts three exact system skill bundles. CLI 0.165 removed
+`plugin-creator` from the original bundle. CLI 0.178 added `create-statusline`
+and `match-settings-to-the-task` to the 0.165 bundle. The runner disables all
+known skill paths before each invocation, including when the CLI upgrades its
+bundle mid-run. Unknown layouts still fail closed until reviewed.
+Tool-bearing feature
 paths—including image generation, skill search/install, app/browser/computer
 access, shell/unified execution, workspace dependencies, hooks, goals,
 subagents, and memories—are also explicitly disabled. The JSONL audit remains
 the final fail-closed check if a future CLI version nevertheless emits a tool
-item. The audit permits only one exact, pre-turn Code Mode host-disabled
-compatibility diagnostic emitted by Codex CLI 0.147; every changed diagnostic,
-other error, malformed event lifecycle, or tool item is still rejected.
+item. The audit permits one exact, pre-turn Code Mode host-disabled
+diagnostic, either in its original form or with the `"severity": "warning"`
+field added by CLI 0.178. A changed message, a different severity, an extra
+field, any other error, a malformed event lifecycle, or a tool item still
+stops publication.
 
 ## Configuration overrides
 
@@ -370,29 +352,9 @@ Launchd uses these safe defaults:
 - Model-input data budget: **derived per run**, as the full prompt budget minus
   the measured UTF-8 size of the rendered scaffold (the instructions file, the
   shared evidence guide, the fixed wording, and the trusted run-context JSON),
-  capped at 48,000 bytes. With the shipped 3.10 prompt the scaffold is about
-  44.6 KB, so the evidence allowance is about 37.3 KB rather than 48 KB.
-
-  Runner 3.9 applied the 48,000-byte cap on its own, as if the instructions and
-  the guide were free. They are more than half the prompt, and the first real
-  full-context run failed at Codex-invocation time with *"Model prompt requires
-  92415 bytes, exceeding the 81920-byte full prompt budget"*. The allowance is
-  now derived from the rendered bytes, the packet is built against it once, and
-  that same trimmed bundle is what gets rendered, measured, and validated.
-  `promptScaffoldBytes` is recorded in briefing metadata so a future budget
-  failure is diagnosable from published metadata alone.
-
-  There is no fixed minimum allowance: a sparse history packs into a few
-  kilobytes. If the scaffold alone exceeds the prompt budget the run fails
-  naming the scaffold; otherwise the deterministic packet builder reports the
-  irreducible mandatory size for that specific input, and the runner appends
-  where the rest of the budget went.
-
-  A consequence worth knowing: a saturated history now has roughly 10.7 KB less
-  room, and the comparable-exposure lane is what the trimmer sheds first.
-  Shortening the prompt or the guide, or raising the 81,920-byte guard, are the
-  levers that buy that room back — both are deliberate decisions, not defaults.
-- Oura sync and briefing window: 45 days
+  capped at 48,000 bytes. The supervisor measures the actual UTF-8 bytes
+  before selecting evidence. The published `promptScaffoldBytes` value
+  records how much of the budget the instructions and context consumed.
 - Snapshot maximum age: 7 Pacific calendar days
 
 For a manual run, environment variables can override them:
@@ -471,11 +433,11 @@ The Coach page uses a separate long-running bridge built on the stable Codex
 App Server stdio protocol. It also uses the existing ChatGPT login rather than
 an OpenAI API key.
 
-- Messages run `gpt-6-astra` at `high` reasoning effort. `high` is the product
-  default, not a catalog limit: the model advertises `medium`, `high`, and
-  `xhigh`, and the bridge will still execute a job an older client queued at one
-  of the previous defaults rather than stranding it mid-rollout. Historical
-  transcript rows keep the effort they actually ran at.
+- New Coach messages and retries use `gpt-6.3-astra` at `xhigh` reasoning
+  effort. The bridge checks the model's support for `xhigh` during setup
+  and selects the model on both fresh and resumed threads. Jobs queued by
+  earlier clients retain their explicit effort. Historical messages keep
+  their original model and effort.
 - The composer shows the model and effort instead of offering a choice, because
   there is only one effort new messages are composed at.
 - One persistent Codex thread is stored per cloud conversation and resumed
@@ -540,7 +502,7 @@ The cloud worker contract is:
 - `POST /api/chat/automation/jobs/:id/fail`
 
 All five requests authenticate with `X-Cloud-Automation-Secret`. Claimed jobs
-must use `medium`, `high`, or `xhigh`; a missing value defaults to `high`. The
+must use `medium`, `high`, or `xhigh`. A missing value defaults to `xhigh`. The
 D1 CHECK constraints were widened by `migrations/0009_codex_chat_high_effort.sql`,
 which rebuilds the three linked chat tables — preserving every row, index,
 foreign key, and the `codex_chat_messages` AUTOINCREMENT high-water mark — and

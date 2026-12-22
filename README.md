@@ -14,8 +14,8 @@ confirmation-gated AI coach.
 </p>
 
 **[Try the live app](https://workout-tracker-ay9.pages.dev)** — the exercise
-library and all local workout features work without an account. Cloud snapshots,
-Oura data, and the AI Coach require private credentials and are intentionally not
+library and all local workout features work without an account. Cloud snapshots
+and the AI Coach require private credentials and are intentionally not
 enabled for public visitors.
 
 ## What it demonstrates
@@ -45,6 +45,8 @@ enabled for public visitors.
   estimated one-rep-max trends, each labelled with what it does and does not
   measure — an estimate is never presented as proof of recovery or fatigue, and
   loads recorded different ways are never joined into one line.
+- **AI briefing** on Today uses synced workouts, check-ins, training notes
+  and the next programmed session. It shows when the workout data last synced.
 - **Coach and AI Memory:** chat over a bounded training context and explicitly
   approve every proposed data change. Both coaching surfaces are given the same
   dated, source-linked evidence guide
@@ -52,7 +54,7 @@ enabled for public visitors.
   neither runtime model has browsing or tools.
 - **Settings** lets you pair a device, restore workouts from the latest cloud
   snapshot, or export and import a JSON backup. You can also request persistent
-  browser storage and connect Oura.
+  browser storage.
 
 ## Architecture
 
@@ -62,7 +64,6 @@ flowchart LR
     PWA <--> IDB[(IndexedDB / Dexie)]
     PWA <--> Edge[Cloudflare Pages Functions]
     Edge <--> D1[(Cloudflare D1)]
-    Edge <--> Oura[Oura API]
     Bridge[Local automation bridge] <--> Edge
     Bridge <--> Codex[Codex App Server]
 ```
@@ -179,8 +180,6 @@ unavailable state.
 
 - Workout data is local by default. The cloud feature is a version-checked
   single-user mirror, not an automatic multi-device merge service.
-- Oura's OAuth access token is stored only in that browser's local storage and is
-  sent through an allowlisted same-origin proxy; disconnecting removes it.
 - Local automation state, logs, credentials, database snapshots, and build output
   are ignored by Git.
 - The coaching and recovery features are informational training tools, not

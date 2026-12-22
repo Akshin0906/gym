@@ -223,7 +223,6 @@ describe('durable local sync revision', () => {
       sections: {
         todaysCall: 'Run the session as written.',
         why: [],
-        ouraRecovery: '',
         trainingTrend: '',
         watchOuts: [],
       },
@@ -371,7 +370,7 @@ describe('durable local sync revision', () => {
 
   it('waits rather than failing when the backend reports an active reservation', async () => {
     const { setId } = await seedWorkoutWithOneSet()
-    installCloudStub()
+    const { state } = installCloudStub()
     await syncPendingLocalChanges()
     await updateSet(setId, { reps: 12 })
 
@@ -383,7 +382,7 @@ describe('durable local sync revision', () => {
         const url = String(input)
         const method = (init?.method ?? 'GET').toUpperCase()
         if (url === '/api/cloud/snapshot' && method === 'GET') {
-          return jsonResponse({ snapshot: { updatedAt: 5 } })
+          return jsonResponse({ snapshot: { updatedAt: state.updatedAt } })
         }
         if (url === '/api/cloud/snapshot' && method === 'PUT') {
           return jsonResponse(

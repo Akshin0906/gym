@@ -4,8 +4,10 @@ import { registerSW } from 'virtual:pwa-register'
 import { App } from './App'
 import { seedIfEmpty } from './db/seed'
 import { installCloudBriefingRefresh } from './lib/cloud'
-import { autoRequestPersist } from './lib/storage'
+import { autoRequestPersist, clearLegacyWearableCredentials } from './lib/storage'
 import './index.css'
+
+clearLegacyWearableCredentials()
 
 const PRELOAD_RELOAD_KEY = 'workout-preload-reload'
 window.addEventListener('vite:preloadError', (event) => {

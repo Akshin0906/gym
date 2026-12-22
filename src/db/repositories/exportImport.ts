@@ -14,6 +14,7 @@ import {
 } from '../../lib/measurement'
 import { postWorkoutFeedbackValidationIssue } from '../../lib/postWorkoutFeedback'
 import { preWorkoutCheckInValidationIssue } from '../../lib/preWorkoutCheckIn'
+import { sanitizeBriefing } from '../../lib/briefingFields'
 import { unfinishedWorkValidationIssue } from '../../lib/unfinishedWork'
 import { weightValidationIssue } from './sessions'
 import { AI_MEMORY_SETTINGS_ID } from './aiMemory'
@@ -134,6 +135,7 @@ export async function buildExportPayload(): Promise<ExportPayload> {
 export async function buildExportPayloadAtRevision(): Promise<{
   payload: ExportPayload
   capturedRevision: number
+  baseUpdatedAt: number | null
   fence: SyncFence
 }> {
   return db.transaction('r', db.tables, async () => {
@@ -141,6 +143,7 @@ export async function buildExportPayloadAtRevision(): Promise<{
     return {
       payload: await collectExportPayload(),
       capturedRevision: state.localRevision,
+      baseUpdatedAt: state.lastSyncedCloudUpdatedAt,
       // Captured in the same read transaction as the payload, so the identity
       // recorded on success is exactly the one the payload was taken under.
       fence: {
@@ -227,7 +230,6 @@ const RECOMMENDATION_MODES = new Set([
   'deload',
   'rest',
 ])
-const RECOVERY_STATUSES = new Set(['fresh', 'stale', 'unavailable'])
 const SUMMARY_TYPES = new Set(['two_week', 'four_month'])
 
 function isNonEmptyString(value: unknown): value is string {
@@ -572,11 +574,8 @@ function isDailyBriefing(value: unknown): value is DailyBriefing {
   return (
     isNonEmptyString(sections.todaysCall) &&
     isStringArray(sections.why) &&
-    typeof sections.ouraRecovery === 'string' &&
     typeof sections.trainingTrend === 'string' &&
-    isStringArray(sections.watchOuts) &&
-    (sections.recoveryStatus === undefined ||
-      RECOVERY_STATUSES.has(String(sections.recoveryStatus)))
+    isStringArray(sections.watchOuts)
   )
 }
 
@@ -841,7 +840,9 @@ export function validatePayload(
       ),
       loggedSets: data.loggedSets as LoggedSet[],
       recommendations: (data.recommendations ?? []) as Recommendation[],
-      dailyBriefings: (data.dailyBriefings ?? []) as DailyBriefing[],
+      dailyBriefings: ((data.dailyBriefings ?? []) as DailyBriefing[]).map(
+        sanitizeBriefing,
+      ),
       aiMemorySettings: (data.aiMemorySettings ?? []) as AiMemorySettings[],
       aiNotes: (data.aiNotes ?? []) as AiNote[],
       aiMemorySummaries: (data.aiMemorySummaries ?? []) as AiMemorySummary[],
@@ -911,6 +912,8 @@ export async function importPayload(rawJson: string): Promise<{
 export interface CloudRestoreTarget extends SyncFence {
   localRevision: number
   cloudUpdatedAt: number
+  // Exact local receipts backed up by the user and released by the server.
+  recoveredReceipts?: ChatActionReceipt[]
 }
 
 export async function readLocalRestoreInfo() {
@@ -950,17 +953,20 @@ export async function readLocalRestoreInfo() {
   })
 }
 
-// An unfinished local Coach change may be discarded only when the cloud
-// snapshot already contains exactly the receipt produced by that change.
-export function assertPendingReceiptsRestorable(
+export function unpublishedCoachReceipts(
   local: ChatActionReceipt[],
   remote: ChatActionReceipt[],
-) {
+): ChatActionReceipt[] {
+  const unpublished: ChatActionReceipt[] = []
   const saved = new Map(remote.map((receipt) => [receipt.proposalId, receipt]))
   for (const receipt of local) {
     const result = parseCoachActionResultJson(receipt.resultJson)
     if (!result.syncPending) continue
     const proof = saved.get(receipt.proposalId)
+    if (!proof) {
+      unpublished.push(receipt)
+      continue
+    }
     if (
       proof?.sourceStateHash === receipt.sourceStateHash &&
       proof.appliedAt === receipt.appliedAt
@@ -969,8 +975,9 @@ export function assertPendingReceiptsRestorable(
       const pendingResult = { ...cloudResult, syncPending: true }
       if (JSON.stringify(pendingResult) === JSON.stringify(result)) continue
     }
-    throw new Error('Finish syncing the pending Coach change before restoring.')
+    throw new Error('The cloud has a different record for the same Coach change. Keep a device backup and review the change before restoring.')
   }
+  return unpublished
 }
 
 // Only a validated, version-checked cloud snapshot can establish a clean
@@ -983,7 +990,7 @@ export async function restoreSnapshotPayload(
 }
 
 async function replaceDataset(payload: ExportPayload, cloud?: CloudRestoreTarget) {
-  // The same stock-unit labelling the version-9 upgrade applied, so a backup
+  // The same stock-unit labelling the version-10 upgrade applied, so a backup
   // or mirror written before it cannot bring unlabelled stock history back.
   // Applied after the names are made unique, as the upgrade runs after the
   // version-7 rename, so only the row that keeps the stock name qualifies.
@@ -1010,7 +1017,10 @@ async function replaceDataset(payload: ExportPayload, cloud?: CloudRestoreTarget
     }
     let receipts = payload.data.chatActionReceipts
     if (cloud) {
-      assertPendingReceiptsRestorable(await db.chatActionReceipts.toArray(), receipts)
+      const missing = unpublishedCoachReceipts(await db.chatActionReceipts.toArray(), receipts)
+      if (JSON.stringify(missing) !== JSON.stringify(cloud.recoveredReceipts ?? [])) {
+        throw new Error('A pending Coach change on this device changed. Review the cloud copy again.')
+      }
       // A receipt in this authenticated mirror has already been published.
       // Preserve its proof and allow normal Coach reconciliation to finalize it.
       receipts = receipts.map((receipt) => {

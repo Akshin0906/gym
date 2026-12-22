@@ -5,7 +5,21 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('Coach API errors', () => {
+describe('Coach proposal reservations', () => {
+  it('identifies the snapshot protocol before reserving an action', async () => {
+    const request = vi.fn().mockResolvedValue(Response.json({
+      proposal: { id: 'proposal-1', messageId: 'message-1', jobId: 'job-1', status: 'proposed', reserved: true },
+    }))
+    vi.stubGlobal('fetch', request)
+
+    await reserveCoachProposal('proposal-1', 20)
+
+    expect(request).toHaveBeenCalledWith('/api/chat/proposals/proposal-1/reserve', expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({ 'X-Workout-Snapshot-Protocol': '2' }),
+    }))
+  })
+
   it('preserves a reservation conflict status and code for forced refresh handling', async () => {
     vi.stubGlobal(
       'fetch',

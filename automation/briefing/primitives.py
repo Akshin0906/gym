@@ -8,7 +8,6 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import math
-import time
 from typing import Any
 
 from .errors import ConfigError
@@ -21,18 +20,6 @@ from .constants import (
 
 def sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
-
-def parse_iso_datetime(raw: Any) -> dt.datetime | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    value = raw.strip().replace("Z", "+00:00")
-    try:
-        parsed = dt.datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=PACIFIC)
-    return parsed
 
 def finite_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)

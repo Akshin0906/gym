@@ -9,9 +9,7 @@ import {
   AlertTriangle,
   ChevronDown,
   CloudUpload,
-  Moon,
   RefreshCw,
-  TrendingUp,
 } from 'lucide-react'
 import { db } from '../db/schema'
 import { getLatestDailyBriefing } from '../db/repositories/dailyBriefings'
@@ -216,11 +214,6 @@ export function RecommendationBanner() {
                 {MODE_REASON_LABEL[latest.sections.modeReasonLabel]}
               </span>
             )}
-            {freshness?.recovery.label && (
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-fg-faint)]">
-                {freshness.recovery.label}
-              </span>
-            )}
           </span>
           <span className="mt-1.5 block text-[15px] font-semibold leading-snug text-[var(--color-fg)]">
             {renderInline(latest.headline)}
@@ -411,24 +404,8 @@ export function BriefingSections({
           <BulletList items={sections.why} />
         </Section>
       )}
-      {(sections.ouraRecovery || sections.trainingTrend) && (
-        <section className="space-y-2">
-          <h3 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)]">
-            Data context
-          </h3>
-          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] divide-y divide-[var(--color-border)]">
-            {sections.ouraRecovery && (
-              <ContextRow icon={<Moon size={15} />} label="Recovery">
-                {sections.ouraRecovery}
-              </ContextRow>
-            )}
-            {sections.trainingTrend && (
-              <ContextRow icon={<TrendingUp size={15} />} label="Training">
-                {sections.trainingTrend}
-              </ContextRow>
-            )}
-          </div>
-        </section>
+      {sections.trainingTrend && (
+        <Section title="Training trend">{sections.trainingTrend}</Section>
       )}
       {sections.watchOuts.length > 0 && (
         <section
@@ -455,30 +432,6 @@ export function BriefingSections({
       <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] nums">
         {dateLabel}
       </p>
-    </div>
-  )
-}
-
-function ContextRow({
-  icon,
-  label,
-  children,
-}: {
-  icon: ReactNode
-  label: string
-  children: string
-}) {
-  return (
-    <div className="flex items-start gap-2.5 p-3">
-      <span className="mt-0.5 shrink-0 text-[var(--color-fg-faint)]">
-        {icon}
-      </span>
-      <div className="min-w-0">
-        <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-fg-faint)]">
-          {label}
-        </p>
-        <p className="mt-0.5 leading-relaxed">{renderInline(children)}</p>
-      </div>
     </div>
   )
 }

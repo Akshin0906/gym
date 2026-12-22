@@ -42,13 +42,14 @@ import {
 import { buildLiveCoachContext, type CoachLiveContext } from '../lib/chatContext'
 import {
   COACH_REASONING_EFFORT_LABELS,
+  COACH_REQUEST_REASONING_EFFORT,
   type CoachActionResult,
   type CoachConversationState,
   type CoachMessage,
   type CoachProposal,
   type CoachRequestReasoningEffort,
 } from '../lib/chatTypes'
-import { uploadCloudSnapshot } from '../lib/cloud'
+import { assertCoachSnapshotBase, uploadCloudSnapshot } from '../lib/cloud'
 import { useActiveWorkout } from '../store/activeWorkout'
 
 function safeReturnPath(raw: string | null): string {
@@ -152,6 +153,7 @@ export function CoachScreen() {
   )
   const [pageError, setPageError] = useState<string | null>(null)
   const transcriptCursor = useRef(0)
+  const transcriptHasPendingJobs = useRef(false)
   const remoteRef = useRef<CoachConversationState | null>(null)
   const proposalsRef = useRef<CoachProposal[]>([])
   const requestGateRef = useRef<CoachRemoteRequestGate | null>(null)
@@ -191,6 +193,7 @@ export function CoachScreen() {
     ) => {
       const pendingResults = await listPendingCoachActionResults()
       if (!isCurrent()) return
+      let pendingUploadIds: string[] = []
       try {
         const receipts = await syncCoachActionReceipts({
           pendingResults,
@@ -208,6 +211,9 @@ export function CoachScreen() {
             reportCoachProposalResult(result.proposalId, 'applied', { result }),
           onReceiptsChanged: (discovered) => {
             if (!isCurrent()) return
+            pendingUploadIds = incoming.filter((proposal) =>
+              proposal.status === 'proposed' && discovered.get(proposal.id)?.syncPending,
+            ).map((proposal) => proposal.id)
             setLocalApplied((current) => {
               const next = new Map(current)
               for (const [id, result] of discovered) next.set(id, result)
@@ -227,12 +233,15 @@ export function CoachScreen() {
           return next
         })
       } catch (error) {
-        if (error instanceof CoachReceiptAdoptionError && isCurrent()) {
-          setProposalErrors((current) =>
-            new Map(current).set(error.proposalId, error.message),
-          )
-        }
-        // Durable receipts remain pending and retry on a later refresh.
+        if (!isCurrent()) return
+        const ids = error instanceof CoachReceiptAdoptionError ? [error.proposalId] : pendingUploadIds
+        if (!ids.length) throw error
+        const message = error instanceof Error ? error.message : String(error)
+        setProposalErrors((current) => {
+          const next = new Map(current)
+          for (const id of ids) next.set(id, message)
+          return next
+        })
       }
     },
     [],
@@ -254,6 +263,10 @@ export function CoachScreen() {
       const sortedMessages = transcript.messages
         .slice()
         .sort((a, b) => a.sequence - b.sequence)
+      const includesPending = sortedMessages.some((message) =>
+        message.jobStatus === 'queued' || message.jobStatus === 'leased',
+      )
+      transcriptHasPendingJobs.current = includesPending || (!replace && transcriptHasPendingJobs.current)
       const sortedProposals = transcript.proposals
         .slice()
         .sort((a, b) => a.createdAt - b.createdAt)
@@ -318,12 +331,18 @@ export function CoachScreen() {
           previousRemote !== null &&
           previousRemote.latestProposalUpdatedAt !==
             nextRemote.latestProposalUpdatedAt
+        // Terminal failures update the job attached to an existing user message
+        // without appending an assistant reply or advancing the message cursor.
+        const jobLeftQueue = previousRemote?.pendingJobs.some((previous) =>
+          !nextRemote.pendingJobs.some((next) => next.id === previous.id),
+        ) || (transcriptHasPendingJobs.current && nextRemote.pendingJobs.length === 0)
         let transcript: Awaited<
           ReturnType<typeof fetchFullCoachTranscript>
         > | null = null
         let replaceTranscript = false
         if (
           options.fullTranscript ||
+          jobLeftQueue ||
           nextRemote.latestMessageSequence < transcriptCursor.current ||
           proposalStateChanged
         ) {
@@ -470,21 +489,31 @@ export function CoachScreen() {
   const pendingJob = remote?.pendingJobs[0] ?? null
   const waitingForMac = Boolean(pendingJob && remote?.bridge?.online !== true)
 
-  async function send(text: string, reasoningEffort: CoachRequestReasoningEffort) {
+  async function send(text: string, reasoningEffort: CoachRequestReasoningEffort, retryOf?: CoachMessage) {
     if (loading || sendingRef.current || clearingRef.current) return
     sendingRef.current = true
     shouldAutoScroll.current = true
     setSending(true)
     setPageError(null)
     try {
+      if (retryOf) {
+        // Check the failed turn is still the latest one on the server. A
+        // second device may already have sent the question again or cleared it.
+        const tail = await fetchCoachTranscriptPage(retryOf.sequence - 1, 2)
+        if (tail.messages.length !== 1 || tail.messages[0].id !== retryOf.id ||
+            tail.messages[0].jobStatus !== 'failed') {
+          await refreshRemote(false, { force: true, fullTranscript: true })
+          return
+        }
+      }
       const request = await sendRetryBuffer.getOrCreate(
-        text,
+        JSON.stringify([retryOf?.id, text]),
         reasoningEffort,
         async () => {
           const live = await buildLiveCoachContext(preferredSessionId)
           setContext(live.context)
           return {
-            clientMessageId: crypto.randomUUID(),
+            clientMessageId: retryOf ? `retry-${retryOf.id}` : crypto.randomUUID(),
             text,
             reasoningEffort,
             context: live.context,
@@ -501,7 +530,7 @@ export function CoachScreen() {
           ),
         )
       }
-      await refreshRemote(true, { force: true })
+      await refreshRemote(true, { force: true, fullTranscript: true })
     } catch (caught) {
       if (
         caught instanceof CoachApiError &&
@@ -512,8 +541,16 @@ export function CoachScreen() {
       ) {
         sendRetryBuffer.reset()
       }
+      // Concurrent retries of one failed turn use the same key. Another
+      // device's submission may have a fresher context for that key.
+      if (retryOf && caught instanceof CoachApiError && caught.code === 'idempotency_conflict') {
+        await refreshRemote(false, { force: true, fullTranscript: true })
+        return
+      }
       setPageError(caught instanceof Error ? caught.message : String(caught))
-      throw caught
+      // The composer keeps its draft when sending fails. A failed-turn retry
+      // already has the original text saved in the conversation.
+      if (!retryOf) throw caught
     } finally {
       sendingRef.current = false
       setSending(false)
@@ -574,6 +611,11 @@ export function CoachScreen() {
           if (clearingRef.current) {
             throw new Error('Coach conversation is being cleared.')
           }
+          // While this reservation is held, other devices cannot change the
+          // mirror. Check its version before creating an applied local receipt.
+          if (!(await getAppliedCoachActionResult(currentProposal.id))) {
+            await assertCoachSnapshotBase()
+          }
           return {
             scope: prepared.scope,
             result: await applyCoachActionPlan({
@@ -597,7 +639,9 @@ export function CoachScreen() {
         await uploadCloudSnapshot('chat_action_applied')
         result = await markCoachActionSynced(proposal.id)
         setLocalApplied((current) => new Map(current).set(proposal.id, result))
-      } catch {
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        setProposalErrors((current) => new Map(current).set(proposal.id, message))
         await refreshLocalContext()
         return
       }
@@ -633,6 +677,19 @@ export function CoachScreen() {
       }
     } finally {
       mutationGate.finish(mutationTicket)
+      setBusyProposalId(null)
+    }
+  }
+
+  async function retryProposalSync(proposalId: string) {
+    const ticket = mutationGate.begin('proposal')
+    if (!ticket) return
+    setBusyProposalId(proposalId)
+    try {
+      // Reconcile the saved receipt without applying the workout action again.
+      await refreshRemote(false, { force: true, fullTranscript: true })
+    } finally {
+      mutationGate.finish(ticket)
       setBusyProposalId(null)
     }
   }
@@ -729,6 +786,7 @@ export function CoachScreen() {
           setProposalErrors(new Map())
           setPageError(null)
           transcriptCursor.current = 0
+          transcriptHasPendingJobs.current = false
           remoteRef.current = null
           setRemote(null)
           sendRetryBuffer.reset()
@@ -791,6 +849,10 @@ export function CoachScreen() {
           clearing || busyProposalId !== null || cancellingJobId !== null
         }
         error={proposalErrors.get(proposal.id) ?? null}
+        onRetrySync={localResult && proposal.status === 'proposed' &&
+          (localResult.syncPending || proposalErrors.has(proposal.id))
+          ? () => void retryProposalSync(proposal.id)
+          : undefined}
         onApply={() => void apply(proposal)}
         onDismiss={() => void dismiss(proposal)}
       />
@@ -821,7 +883,7 @@ export function CoachScreen() {
           </button>
         }
       />
-      <CoachStatus remote={remote} context={context} />
+      <CoachStatus remote={remote} context={context} loading={loading} />
 
       <div
         ref={scrollRef}
@@ -883,6 +945,21 @@ export function CoachScreen() {
             messages.map((message) => (
               <div key={message.id} className="space-y-3">
                 <MessageBubble message={message} />
+                {message.role === 'user' && message.jobStatus === 'failed' && (
+                  <div className="text-right text-sm text-[var(--color-fg-dim)]" role="status">
+                    <p>Coach couldn’t finish this reply.</p>
+                    {message.id === messages.at(-1)?.id && !pendingJob && (
+                      <button
+                        type="button"
+                        disabled={loading || sending || clearing}
+                        onClick={() => void send(message.text, COACH_REQUEST_REASONING_EFFORT, message)}
+                        className="min-h-11 px-2 font-semibold text-[var(--color-accent)] disabled:opacity-50"
+                      >
+                        Send again
+                      </button>
+                    )}
+                  </div>
+                )}
                 {(proposalsByMessage.get(message.id) ?? []).map(proposalCard)}
               </div>
             ))

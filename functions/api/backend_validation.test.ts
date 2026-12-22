@@ -836,6 +836,7 @@ function proposalProtocolRequest(args: {
   method?: 'GET' | 'POST' | 'DELETE'
   body?: unknown
   transcriptProtocol?: boolean
+  legacySnapshotWriter?: boolean
 }): Promise<Response> {
   const method = args.method ?? 'POST'
   const route = args.path.split('?', 1)[0]
@@ -844,6 +845,9 @@ function proposalProtocolRequest(args: {
       method,
       headers: {
         cookie: `gym_cloud_session=${args.token}`,
+        ...(!args.legacySnapshotWriter && route.endsWith('/reserve')
+          ? { 'X-Workout-Snapshot-Protocol': '2' }
+          : {}),
         ...(args.body === undefined
           ? {}
           : { 'content-type': 'application/json' }),
@@ -1492,6 +1496,10 @@ class AtomicPublishDb implements D1Database {
       }
     }
     if (query.includes('FROM daily_briefings')) {
+      if (query.includes('ORDER BY briefing_date DESC')) {
+        const latest = [...this.briefings.keys()].sort().at(-1)
+        return latest ? this.briefings.get(latest) : null
+      }
       return this.briefings.get(String(values[0])) ?? null
     }
     if (query.includes('FROM codex_memory_state')) return this.memoryState
@@ -1750,13 +1758,11 @@ function atomicPublishPayload(options: {
       sections: {
         todaysCall: 'Rest and recover.',
         why: ['Acute symptoms make training inappropriate.'],
-        recoveryStatus: 'fresh',
-        ouraRecovery: 'Recovery metrics are suppressed by symptoms.',
         trainingTrend: 'Training can resume after symptoms resolve.',
         watchOuts: ['Seek medical help for severe symptoms.'],
       },
       model: 'gpt-test',
-      inputSummary: { recoveryStatus: 'fresh' },
+      inputSummary: { workoutCount: 5 },
     },
   }
 }
@@ -2302,6 +2308,10 @@ class SnapshotFenceStatement implements D1PreparedStatement {
   }
 
   async first<T>(): Promise<T | null> {
+    if (this.query.includes('INSERT INTO workout_snapshots') && this.query.includes('RETURNING')) {
+      const result = await this.run()
+      return result.results?.[0] as T ?? null
+    }
     if (this.query.includes('FROM cloud_auth_sessions')) {
       if (this.values[0] !== this.db.sessionTokenHash) return null
       const now = Date.now()
@@ -2400,14 +2410,16 @@ class SnapshotFenceStatement implements D1PreparedStatement {
         : now
     this.db.snapshot = {
       id: String(this.values[0]),
-      created_at: Number(this.values[1]),
+      created_at: this.db.snapshot?.created_at ?? Number(this.values[1]),
       updated_at: updatedAt,
       source_device: String(this.values[3]),
       schema_version: Number(this.values[4]),
       payload_json: String(this.values[5]),
     }
     this.db.snapshotWrites += 1
-    return { success: true, meta: { changes: 1 } }
+    const written = { ...this.db.snapshot }
+    this.db.afterSnapshotWrite?.()
+    return { success: true, meta: { changes: 1 }, results: [written] }
   }
 }
 
@@ -2425,6 +2437,7 @@ class SnapshotFenceDb implements D1Database {
   } | null = null
   snapshotWrites = 0
   beforeSnapshotWrite: (() => void) | null = null
+  afterSnapshotWrite: (() => void) | null = null
 
   constructor(readonly sessionTokenHash: string) {}
 
@@ -2511,6 +2524,7 @@ function snapshotFenceRequest(
       headers: {
         cookie: 'gym_cloud_session=snapshot-token',
         'content-type': 'application/json',
+        'X-Workout-Snapshot-Protocol': '2',
         'X-Snapshot-Base-Updated-At': db.snapshot
           ? String(db.snapshot.updated_at)
           : 'none',
@@ -2532,6 +2546,70 @@ describe('Coach snapshot reservation fence', () => {
     'X-Coach-Protocol': 'proposal-reservation-v1',
     'X-Snapshot-Trigger': 'chat_action_applied',
   }
+
+  it('omits retired fields in cached briefings without changing workout or receipt data', async () => {
+    const database = await db()
+    const payload = validSnapshotPayload(['proposal-1'])
+    const data = payload.data as Record<string, unknown>
+    data.workoutSessions = [{
+      id: 'session-1',
+      preWorkoutCheckIn: { version: 1, perceivedRecovery: 3, recordedAt: 2 },
+    }]
+    data.dailyBriefings = [{
+      sections: { todaysCall: 'Train', ouraRecovery: 'Legacy', recoveryStatus: 'fresh' },
+      inputSummary: { usedOura: true, recoverySleepDay: '2026-08-01', workoutCount: 1 },
+    }]
+    const expected = {
+      ...payload,
+      data: {
+        ...data,
+        dailyBriefings: [{ sections: { todaysCall: 'Train' }, inputSummary: { workoutCount: 1 } }],
+      },
+    }
+    const write = await snapshotFenceRequest(database, {}, payload)
+    expect(write.status).toBe(200)
+    expect(JSON.parse(database.snapshot!.payload_json)).toEqual(expected)
+
+    // A download of an existing backup should project the same result without a write.
+    database.snapshot!.payload_json = JSON.stringify(payload)
+    const read = await cloudOnRequest({
+      request: new Request('https://gym.test/api/cloud/snapshot', {
+        headers: { cookie: 'gym_cloud_session=snapshot-token' },
+      }),
+      env: { WORKOUT_DB: database },
+      params: { path: 'snapshot' },
+    })
+    expect(read.status).toBe(200)
+    const { snapshot } = await read.json() as { snapshot: { payload: unknown } }
+    expect(snapshot.payload).toEqual(expected)
+    expect(JSON.parse(database.snapshot!.payload_json)).toEqual(payload)
+    expect(database.snapshotWrites).toBe(1)
+  })
+
+  it('keeps the mirror intact when a cached client sends a freshly read base', async () => {
+    const database = await db()
+    await snapshotFenceRequest(database)
+    const before = database.snapshot
+    const response = await snapshotFenceRequest(database, { 'X-Workout-Snapshot-Protocol': '' })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ error: 'snapshot_client_update_required' })
+    expect(database.snapshot).toEqual(before)
+    expect(database.snapshotWrites).toBe(1)
+  })
+
+  it('acknowledges its own write when another device commits before the response', async () => {
+    const database = await db()
+    database.afterSnapshotWrite = () => {
+      const written = database.snapshot!
+      database.snapshot = { ...written, updated_at: written.updated_at + 1, source_device: 'second device' }
+    }
+    const response = await snapshotFenceRequest(database, { 'X-Source-Device': 'first device' })
+    expect(response.status).toBe(200)
+    const { snapshot } = await response.json() as { snapshot: { updatedAt: number; sourceDevice: string } }
+    expect(snapshot.sourceDevice).toBe('first device')
+    expect(snapshot.updatedAt).toBeLessThan(database.snapshot!.updated_at)
+    expect(database.snapshot!.source_device).toBe('second device')
+  })
 
   it('accepts a chat-action snapshot when every reservation belongs to this session', async () => {
     const database = await db()
@@ -2861,7 +2939,7 @@ describe('briefing validation', () => {
     expect(isCalendarDate('2026-04-31')).toBe(false)
   })
 
-  it('trims valid text without filtering invalid entries', () => {
+  it('trims training text and drops retired sections from legacy submissions', () => {
     expect(
       JSON.parse(
         assertBriefingSections({
@@ -2876,8 +2954,6 @@ describe('briefing validation', () => {
     ).toEqual({
       todaysCall: 'Train',
       why: ['Ready'],
-      recoveryStatus: 'fresh',
-      ouraRecovery: 'Good',
       trainingTrend: 'Stable',
       watchOuts: [],
     })
@@ -2885,7 +2961,6 @@ describe('briefing validation', () => {
       assertBriefingSections({
         todaysCall: 'Train',
         why: ['   '],
-        ouraRecovery: 'Good',
         trainingTrend: 'Stable',
         watchOuts: [],
       }),
@@ -2894,11 +2969,72 @@ describe('briefing validation', () => {
       assertBriefingSections({
         todaysCall: 'Train',
         why: ['Ready'],
-        ouraRecovery: '   ',
-        trainingTrend: 'Stable',
+        trainingTrend: '   ',
         watchOuts: [],
       }),
-    ).toThrow('sections.ouraRecovery must not be empty')
+    ).toThrow('sections.trainingTrend must not be empty')
+  })
+
+  it('accepts a training-only briefing on the direct upload path', async () => {
+    const db = new RecordingDb()
+    const briefing = atomicPublishPayload().briefing as Record<string, unknown>
+    const response = await cloudOnRequest({
+      request: automationRequest('briefing/2026-08-01', briefing),
+      env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: db },
+      params: { path: ['briefing', '2026-08-01'] },
+    })
+    expect(response.status).toBe(201)
+    const write = db.statements.find((statement) =>
+      statement.query.includes('INSERT INTO daily_briefings'),
+    )
+    expect(JSON.parse(String(write?.values[6]))).toEqual(briefing.sections)
+    expect(JSON.parse(String(write?.values[8]))).toEqual(briefing.inputSummary)
+  })
+
+  it.each(['latest', '2026-08-01'])('filters retired fields when reading %s', async (path) => {
+    const db = new AtomicPublishDb()
+    const sections = {
+      todaysCall: 'Train',
+      why: ['Ready'],
+      modeReasonLabel: 'planned_deload',
+    }
+    const row = {
+      briefing_date: '2026-08-01',
+      sections_json: JSON.stringify({
+        ...sections,
+        ouraRecovery: 'Legacy',
+        recoveryStatus: 'fresh',
+      }),
+      input_summary_json: JSON.stringify({
+        workoutCount: 5,
+        usedOura: true,
+        recoveryFingerprint: 'obsolete',
+        ouraObservedAt: 1,
+        supportingEvidenceIds: ['session:workout', 'recovery:retired'],
+        contradictingEvidenceIds: ['recovery:other'],
+      }),
+    }
+    db.briefings.set('2026-08-01', row)
+    const response = await cloudOnRequest({
+      request: new Request(`https://gym.test/api/cloud/briefing/${path}`, {
+        headers: { 'X-Cloud-Automation-Secret': 'test-secret' },
+      }),
+      env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: db },
+      params: { path: ['briefing', path] },
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      briefing: {
+        briefingDate: '2026-08-01',
+        sections,
+        inputSummary: {
+          workoutCount: 5,
+          supportingEvidenceIds: ['session:workout'],
+          contradictingEvidenceIds: [],
+        },
+      },
+    })
+    expect(db.writes).toEqual([])
   })
 
   it('rejects impossible dates and array request objects before D1', async () => {
@@ -3063,6 +3199,43 @@ describe('memory validation', () => {
 })
 
 describe('atomic briefing publish', () => {
+  it('preserves the legacy receipt fingerprint without storing or returning retired fields', async () => {
+    const db = new AtomicPublishDb()
+    const payload = atomicPublishPayload()
+    const briefing = payload.briefing as Record<string, unknown>
+    const sections = briefing.sections as Record<string, unknown>
+    briefing.sections = {
+      ...sections,
+      recoveryStatus: 'fresh',
+      ouraRecovery: 'Recovery metrics are suppressed by symptoms.',
+    }
+    briefing.inputSummary = { recoveryStatus: 'fresh' }
+    const publish = () => cloudOnRequest({
+      request: automationRequest('publish/2026-08-01', payload),
+      env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: db },
+      params: { path: ['publish', '2026-08-01'] },
+    })
+
+    const response = await publish()
+    expect(response.status).toBe(200)
+    // Fingerprint produced by the pre-removal worker for this exact request.
+    expect(db.publishFingerprint).toBe(
+      '7b5f1557d46d00697bc34ee612b2f06e223b9f482ba0d856cd471b4e025df048',
+    )
+    const row = db.briefings.get('2026-08-01')!
+    expect(JSON.parse(String(row.sections_json))).toEqual(sections)
+    expect(JSON.parse(String(row.input_summary_json))).toEqual({})
+
+    // Receipts already in D1 still contain the legacy form.
+    const receipt = db.receipts.get(String(payload.publishId))!
+    receipt.sections_json = JSON.stringify(briefing.sections)
+    receipt.input_summary_json = JSON.stringify(briefing.inputSummary)
+    const replay = await publish()
+    expect(replay.status).toBe(200)
+    expect(await replay.json()).toEqual(await response.json())
+    expect(db.batchCalls).toBe(1)
+  })
+
   it('accepts rest and stores memory plus briefing in one batch', async () => {
     const db = new AtomicPublishDb()
     const response = await cloudOnRequest({
@@ -3912,6 +4085,16 @@ describe('chat action-plan validation', () => {
     expect(legacyBody.proposals[0]?.actionPlan).toBeNull()
     expect(current.status).toBe(200)
     expect(currentBody.proposals[0]?.actionPlan).toEqual(db.actionPlan)
+  })
+
+  it('requires an updated snapshot writer before reserving a Coach action', async () => {
+    const db = await proposalProtocolDb()
+    const response = await proposalProtocolRequest({
+      db, token: 'phone-a-token', path: 'proposals/proposal-1/reserve',
+      body: { expectedUpdatedAt: 20 }, legacySnapshotWriter: true,
+    })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ error: 'snapshot_client_update_required' })
   })
 
   it('atomically fences two sessions racing to reserve one proposal', async () => {

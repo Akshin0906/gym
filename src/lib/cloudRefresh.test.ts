@@ -78,7 +78,6 @@ function briefingResponse() {
       sections: {
         todaysCall: 'Run the session as written.',
         why: [],
-        ouraRecovery: '',
         trainingTrend: '',
         watchOuts: [],
       },
@@ -128,6 +127,21 @@ describe('cloud briefing refresh', () => {
 
     expect(order).toEqual(['cached', 'notified'])
     unsubscribe()
+  })
+
+  it('drops obsolete fields before caching a legacy cloud response', async () => {
+    const { briefing } = briefingResponse()
+    const legacy = {
+      ...briefing,
+      sections: { ...briefing.sections, ouraRecovery: 'Old score', recoveryStatus: 'stale' },
+      inputSummary: { usedOura: true, recoveryStatus: 'stale', workoutCount: 4 },
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ briefing: legacy })))
+    await fetchLatestCloudBriefing()
+    expect(mockedUpsertDailyBriefing).toHaveBeenCalledWith({
+      ...briefing,
+      inputSummary: { workoutCount: 4 },
+    })
   })
 
   it('refreshes briefing and memory independently and retains briefing errors', async () => {

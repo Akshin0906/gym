@@ -10,11 +10,22 @@ import { vibrate } from '../lib/audio'
 import {
   LOAD_CONVENTION_SHORT_LABELS,
   allowsZeroLoad,
+  exerciseFrozenLoadFields,
+  isLoadConvention,
   loadConventionsComparableForProgression,
+  resolveSetDumbbellCount,
   resolveSetLoadConvention,
+  resolveSnapshotDumbbellCount,
   setKindOf,
 } from '../lib/measurement'
-import type { LoadConvention, LoggedSet } from '../db/types'
+import type {
+  DumbbellCount,
+  Exercise,
+  LoadConvention,
+  LoggedSet,
+  SessionExerciseSnapshot,
+} from '../db/types'
+import { normalizedExerciseName } from '../lib/exerciseName'
 import { Toast, type ToastNotice } from './Feedback'
 
 interface Props {
@@ -23,10 +34,8 @@ interface Props {
   existingSets: LoggedSet[]
   previousSets: LoggedSet[]
   defaultRestSeconds: number
-  // What the weight number means for this exercise in this session, frozen at
-  // session start. Drives the field label so an assistance or bodyweight set is
-  // never labelled as if it were total load.
-  loadConvention?: LoadConvention
+  exercise?: Pick<Exercise, 'name' | 'isCustom' | 'measurement'>
+  snapshot?: Pick<SessionExerciseSnapshot, 'loadConvention' | 'dumbbellCount'>
   onChange: () => void
   onStartRest?: (seconds: number, loggedSetCount: number) => void
   onDraftChange?: (draftId: string, dirty: boolean) => void
@@ -52,11 +61,25 @@ export function SetLogger({
   existingSets,
   previousSets,
   defaultRestSeconds,
-  loadConvention = 'unknown',
+  exercise,
+  snapshot,
   onChange,
   onStartRest,
   onDraftChange,
 }: Props) {
+  // Match logSet: a new entry follows the session plan, or the exercise when
+  // the plan predates frozen units. Existing rows keep their own measurement.
+  const { loadConvention, dumbbellCount } = isLoadConvention(snapshot?.loadConvention)
+    ? {
+        loadConvention: snapshot.loadConvention,
+        dumbbellCount: resolveSnapshotDumbbellCount(snapshot),
+      }
+    : exerciseFrozenLoadFields(exercise)
+  const stockName =
+    exercise && !exercise.isCustom ? normalizedExerciseName(exercise.name) : ''
+  const singleArm =
+    stockName === 'single-arm dumbbell row' || stockName === 'concentration curl'
+
   // Holds the just-deleted set so the Undo toast can re-insert it.
   const [undo, setUndo] = useState<{ notice: ToastNotice; set: LoggedSet } | null>(
     null,
@@ -149,6 +172,8 @@ export function SetLogger({
             <SetRow
               key={s.id}
               set={s}
+              singleArm={singleArm}
+              snapshot={snapshot}
               onChange={onChange}
               onDelete={() => void handleDelete(s)}
               onDraftChange={onDraftChange}
@@ -168,6 +193,8 @@ export function SetLogger({
         previousSet={lastWorkingHere ?? lastWorkingPrevious}
         defaultRestSeconds={defaultRestSeconds}
         loadConvention={loadConvention}
+        dumbbellCount={dumbbellCount}
+        singleArm={singleArm}
         onLogged={() => {
           onChange()
         }}
@@ -195,11 +222,15 @@ function SetNumberBadge({ n }: { n: number }) {
 
 function SetRow({
   set,
+  snapshot,
+  singleArm,
   onChange,
   onDelete,
   onDraftChange,
 }: {
   set: LoggedSet
+  snapshot?: Props['snapshot']
+  singleArm: boolean
   onChange: () => void
   onDelete: () => void
   onDraftChange?: (draftId: string, dirty: boolean) => void
@@ -209,10 +240,11 @@ function SetRow({
   const [r, setR] = useState(String(set.reps))
   const [rpe, setRpe] = useState(set.rpe === null ? '' : String(set.rpe))
   const [error, setError] = useState<string | null>(null)
-  // This row's OWN frozen measurement, not the session's current plan: an
-  // existing set is edited under the units it was recorded with, so the label,
-  // the placeholder, and whether 0 is accepted all follow the row itself.
-  const editConvention = resolveSetLoadConvention(set)
+  // Edit using the set's saved measurement, with its original frozen workout
+  // plan as the fallback for historical rows.
+  const editConvention = resolveSetLoadConvention(set, snapshot)
+  const dumbbellCount = resolveSetDumbbellCount(set, snapshot)
+  const repsPerArm = singleArm && editConvention === 'per_dumbbell' && dumbbellCount === 2
   const editDirty =
     editing &&
     (w !== String(set.weightLbs) ||
@@ -296,8 +328,8 @@ function SetRow({
           <NumField
             value={r}
             setValue={setR}
-            placeholder="reps"
-            ariaLabel="Reps"
+            placeholder={repsPerArm ? 'reps/arm' : 'reps'}
+            ariaLabel={repsPerArm ? 'Reps per arm' : 'Reps'}
           />
           <NumField
             value={rpe}
@@ -307,6 +339,9 @@ function SetRow({
             optional
           />
         </div>
+        {editConvention === 'per_dumbbell' && (
+          <DumbbellLoggingHint count={dumbbellCount} singleArm={singleArm} />
+        )}
         {error && <p className="text-xs text-red-400 px-1">{error}</p>}
         <div className="flex gap-2">
           <button
@@ -429,6 +464,8 @@ function NewSetRow({
   previousSet,
   defaultRestSeconds,
   loadConvention,
+  dumbbellCount,
+  singleArm,
   onLogged,
   onStartRest,
   onDraftChange,
@@ -439,6 +476,8 @@ function NewSetRow({
   previousSet: LoggedSet | null
   defaultRestSeconds: number
   loadConvention: LoadConvention
+  dumbbellCount?: DumbbellCount
+  singleArm: boolean
   onLogged: () => void
   onStartRest?: (seconds: number, loggedSetCount: number) => void
   onDraftChange?: (draftId: string, dirty: boolean) => void
@@ -448,6 +487,7 @@ function NewSetRow({
   const [rpe, setRpe] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const repsPerArm = singleArm && loadConvention === 'per_dumbbell' && dumbbellCount === 2
   const committedSetCountRef = useRef(nextSetNumber - 1)
   const committedDraftRef = useRef({ w, r, rpe })
   const draftDirty = isNewSetDraftDirty({ w, r, rpe }, committedDraftRef.current)
@@ -513,8 +553,8 @@ function NewSetRow({
         <NumField
           value={r}
           setValue={setR}
-          placeholder="reps"
-          ariaLabel="Reps"
+          placeholder={repsPerArm ? 'reps/arm' : 'reps'}
+          ariaLabel={repsPerArm ? 'Reps per arm' : 'Reps'}
         />
         <NumField
           value={rpe}
@@ -524,6 +564,9 @@ function NewSetRow({
           optional
         />
       </div>
+      {loadConvention === 'per_dumbbell' && (
+        <DumbbellLoggingHint count={dumbbellCount} singleArm={singleArm} />
+      )}
       {error && <p className="text-xs text-red-400 px-1">{error}</p>}
       <div className="flex gap-2">
         <button
@@ -548,6 +591,26 @@ function NewSetRow({
         )}
       </div>
     </form>
+  )
+}
+
+function DumbbellLoggingHint({ count, singleArm }: { count?: DumbbellCount; singleArm: boolean }) {
+  let repsHint: string
+  if (count === 2) {
+    repsHint = singleArm
+      ? 'Log both arms as one set and enter the reps for one arm.'
+      : 'Log the pair as one set. For single-arm work, enter reps per arm in one set for both arms.'
+  } else if (count === 1) {
+    repsHint = singleArm
+      ? 'Log a separate set for each arm.'
+      : 'For single-arm work, log a separate set for each arm.'
+  } else {
+    repsHint = 'This set has no dumbbell count and is excluded from volume.'
+  }
+  return (
+    <p className="text-xs text-[var(--color-fg-dim)]">
+      Enter the weight of one dumbbell. {repsHint}
+    </p>
   )
 }
 

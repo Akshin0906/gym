@@ -15,21 +15,20 @@ import { ExercisePickerSheet } from './ExercisePickerSheet'
 import { getExercise } from '../db/repositories/exercises'
 import {
   type ExerciseE1RMTrend,
-  getLastSessionSetsForExercise,
+  getPreviousExerciseDetails,
   getRecentSessionE1RMsForExercise,
   swapExerciseInSession,
 } from '../db/repositories/sessions'
-import type { Exercise, LoggedSet } from '../db/types'
+import type { Exercise, LoggedSet, SessionExerciseSnapshot } from '../db/types'
 import {
   estimated1RMForLoad,
   oneRepMaxEstimateNotes,
-  setVolumeForLoad,
+  summarizeTonnage,
 } from '../lib/analytics'
 import {
   LOAD_CONVENTION_SHORT_LABELS,
   commonLoadConvention,
   loadSemantics,
-  resolveSetDumbbellCount,
   resolveSetLoadConvention,
   setKindOf,
 } from '../lib/measurement'
@@ -65,6 +64,7 @@ interface Props {
 interface Data {
   exercise: Exercise
   lastSets: LoggedSet[]
+  lastPlan?: SessionExerciseSnapshot
   trend: ExerciseE1RMTrend
 }
 
@@ -85,15 +85,15 @@ export function ExerciseDetailOverlay({
     let cancelled = false
     void Promise.all([
       getExercise(exerciseId),
-      getLastSessionSetsForExercise(exerciseId, currentSessionId),
+      getPreviousExerciseDetails(exerciseId, currentSessionId),
       getRecentSessionE1RMsForExercise(exerciseId, currentSessionId, 10),
-    ]).then(([exercise, lastSets, trend]) => {
+    ]).then(([exercise, previous, trend]) => {
       if (cancelled) return
       if (!exercise) {
         onClose()
         return
       }
-      setData({ exercise, lastSets, trend })
+      setData({ exercise, lastSets: previous.sets, lastPlan: previous.plan, trend })
     })
     return () => {
       cancelled = true
@@ -130,7 +130,7 @@ export function ExerciseDetailOverlay({
     )
   }
 
-  const { exercise, lastSets, trend } = data
+  const { exercise, lastSets, lastPlan, trend } = data
   const points = trend.points
   const lastDate = lastSets[0]?.loggedAt ?? null
   // The heaviest WORKING set, ranked with each set's own frozen convention. The
@@ -139,6 +139,7 @@ export function ExerciseDetailOverlay({
   // if it were pounds on a bar.
   const lastWorkingSets = lastSets.filter((s) => setKindOf(s) === 'working')
   const lastConvention = commonLoadConvention(lastWorkingSets)
+  const volumeConvention = commonLoadConvention(lastWorkingSets, lastPlan)
   let topSet: LoggedSet | null = null
   let topE1 = 0
   let topByLoad: LoggedSet | null = null
@@ -166,18 +167,10 @@ export function ExerciseDetailOverlay({
   const headlineSet = topSet ?? topByLoad
   // Tonnage only where the recorded number is a real external load, and only
   // when the whole session measured the same thing.
-  let totalVol: number | null = 0
-  for (const s of lastWorkingSets) {
-    if (totalVol === null) break
-    const v: number | null = setVolumeForLoad(
-      s.weightLbs,
-      s.reps,
-      resolveSetLoadConvention(s),
-      resolveSetDumbbellCount(s),
-    )
-    totalVol = v === null ? null : totalVol + v
-  }
-  if (lastConvention === null || lastWorkingSets.length === 0) totalVol = null
+  const volume = summarizeTonnage(lastWorkingSets, lastPlan ? [lastPlan] : [])
+  const totalVol = volumeConvention !== null && volume.countedSets > 0 && volume.excludedSets === 0
+    ? volume.tonnage
+    : null
   const estimateNotes = oneRepMaxEstimateNotes(lastSets)
   const unitLabel =
     lastConvention === null ? null : LOAD_CONVENTION_SHORT_LABELS[lastConvention]
@@ -269,9 +262,9 @@ export function ExerciseDetailOverlay({
                     </p>
                     {totalVol === null && (
                       <p className="text-[11px] text-[var(--color-fg-faint)] mt-0.5">
-                        {lastConvention === null
+                        {volumeConvention === null
                           ? 'Sets recorded in different units, so they are not summed.'
-                          : lastConvention === 'per_dumbbell'
+                          : volumeConvention === 'per_dumbbell'
                             ? 'The number of dumbbells was not recorded, so tonnage is not shown.'
                             : 'This load is not a weight lifted, so tonnage is not shown.'}
                       </p>

@@ -3,8 +3,10 @@ import { db } from '../schema'
 import { estimated1RMForLoad } from '../../lib/analytics'
 import {
   exerciseFrozenLoadFields,
+  isDumbbellCount,
   isLoadConvention,
   isSetKind,
+  resolveSetDumbbellCount,
   resolveSetLoadConvention,
   resolveSnapshotDumbbellCount,
   setKindOf,
@@ -573,18 +575,24 @@ export async function updateSet(
   if (patch.setKind !== undefined && !isSetKind(patch.setKind)) {
     throw new Error('Set kind must be "working" or "warmup"')
   }
-  await mutateLocalData([db.loggedSets], async () => {
+  await mutateLocalData([db.loggedSets, db.workoutSessions], async () => {
     const current = await db.loggedSets.get(id)
     if (!current) throw new Error('Set not found')
+    const changes: Partial<LoggedSet> = { ...patch }
     if (patch.weightLbs !== undefined) {
-      // Judged against the convention this row was recorded with, so a
-      // bodyweight set may be corrected to 0 while a total-load set may not.
-      assertWeightForConvention(
-        patch.weightLbs,
-        resolveSetLoadConvention(current),
-      )
+      const session = current.loadConvention === undefined
+        ? await db.workoutSessions.get(current.workoutSessionId)
+        : undefined
+      const snapshot = session?.exerciseSnapshot.find((row) => row.exerciseId === current.exerciseId)
+      const convention = resolveSetLoadConvention(current, snapshot)
+      assertWeightForConvention(patch.weightLbs, convention)
+      // The portable format accepts zero only when the set itself records an
+      // assistance or bodyweight unit. Copy that unit from its original plan.
+      if (patch.weightLbs === 0 && current.loadConvention === undefined) {
+        changes.loadConvention = convention
+      }
     }
-    const updated = await db.loggedSets.update(id, patch)
+    const updated = await db.loggedSets.update(id, changes)
     if (updated === 0) throw new Error('Set not found')
   })
 }
@@ -644,6 +652,41 @@ export async function listSessionsDesc(): Promise<WorkoutSession[]> {
 
 export async function listAllSets(): Promise<LoggedSet[]> {
   return db.loggedSets.toArray()
+}
+
+// Read the rows and their original plans together: a concurrent backup restore
+// must not pair one dataset's logged sets with another dataset's plan.
+export async function readStatsSetHistory() {
+  return db.transaction('r', db.loggedSets, db.workoutSessions, async () => {
+    const sets = await listAllSets()
+    const sessionIds = new Set<string>()
+    for (const set of sets) {
+      if (!isLoadConvention(set.loadConvention) ||
+          (set.loadConvention === 'per_dumbbell' && !isDumbbellCount(set.dumbbellCount))) {
+        sessionIds.add(set.workoutSessionId)
+      }
+    }
+    if (!sessionIds.size) return { sets, volumeSets: sets }
+
+    const sessions = await db.workoutSessions.bulkGet([...sessionIds])
+    const plansBySession = new Map<string, Map<string, SessionExerciseSnapshot>>()
+    for (const session of sessions) {
+      if (session) {
+        plansBySession.set(session.id, new Map(session.exerciseSnapshot.map((plan) => [plan.exerciseId, plan])))
+      }
+    }
+    // These read-only projections feed the volume charts. Strength comparisons
+    // continue to use the original recorded set rows.
+    const volumeSets = sets.map((set) => {
+      const plan = plansBySession.get(set.workoutSessionId)?.get(set.exerciseId)
+      if (!plan) return set
+      const loadConvention = resolveSetLoadConvention(set, plan)
+      const dumbbellCount = resolveSetDumbbellCount(set, plan)
+      if (set.loadConvention === loadConvention && set.dumbbellCount === dumbbellCount) return set
+      return { ...set, loadConvention, dumbbellCount }
+    })
+    return { sets, volumeSets }
+  })
 }
 
 export async function getLastCompletedSessionForProgram(
@@ -903,4 +946,12 @@ export async function getLastSessionSetsForExercise(
     .first()
   if (!mostRecent) return []
   return getSetsForSessionExercise(mostRecent.workoutSessionId, exerciseId)
+}
+
+export async function getPreviousExerciseDetails(exerciseId: string, currentSessionId: string) {
+  return db.transaction('r', db.loggedSets, db.workoutSessions, async () => {
+    const sets = await getLastSessionSetsForExercise(exerciseId, currentSessionId)
+    const session = sets.length ? await getSession(sets[0].workoutSessionId) : undefined
+    return { sets, plan: session?.exerciseSnapshot.find((row) => row.exerciseId === exerciseId) }
+  })
 }

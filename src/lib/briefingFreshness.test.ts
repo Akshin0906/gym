@@ -18,8 +18,6 @@ function briefing(overrides: Partial<DailyBriefing> = {}): DailyBriefing {
     sections: {
       todaysCall: 'Run the session as written.',
       why: [],
-      recoveryStatus: 'fresh',
-      ouraRecovery: 'Readiness 80.',
       trainingTrend: 'Stable.',
       watchOuts: [],
     },
@@ -122,23 +120,6 @@ describe('briefing freshness', () => {
 
     expect(result.training.reason).toBe('missing_metadata')
     expect(result.training.briefingWorkoutDateLabel).toBeNull()
-  })
-
-  it('keeps fresh Oura data from implying fresh training data', () => {
-    const result = evaluateBriefingFreshness({
-      briefing: briefing({
-        snapshotUpdatedAt: pacificNoon('2026-09-02'),
-        inputSummary: { latestCompletedWorkoutAt: pacificNoon('2026-09-02') },
-        sections: { ...briefing().sections, recoveryStatus: 'fresh' },
-      }),
-      localLatestCompletedAt: pacificNoon('2026-09-02'),
-      hasPendingLocalChanges: false,
-      now: NOW,
-    })
-
-    expect(result.recovery.status).toBe('fresh')
-    expect(result.recovery.label).toBe('Oura fresh')
-    expect(result.training.level).toBe('behind')
   })
 
   it('marks a briefing from an earlier day as not today', () => {

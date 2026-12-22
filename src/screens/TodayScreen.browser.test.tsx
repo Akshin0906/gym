@@ -2,13 +2,20 @@
  * @vitest-environment jsdom
  */
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { db } from '../db/schema'
-import { createProgram, addSessionTemplate, setProgramActive } from '../db/repositories/programs'
-import { startSession } from '../db/repositories/sessions'
+import { createCustomExercise } from '../db/repositories/exercises'
+import {
+  createProgram,
+  addSessionTemplate,
+  addTemplateExercise,
+  setProgramActive,
+} from '../db/repositories/programs'
+import { endSession, recordPreWorkoutCheckIn, startSession } from '../db/repositories/sessions'
+import { useActiveWorkout } from '../store/activeWorkout'
 import { TodayScreen } from './TodayScreen'
 
 const navigate = vi.fn()
@@ -41,6 +48,32 @@ function renderToday() {
   )
 }
 
+async function addMovement(templateId: string, name: string, targetSets: number, targetRepRange: string) {
+  const exerciseId = await createCustomExercise({
+    name,
+    primaryMuscle: 'chest',
+    secondaryMuscles: [],
+    notes: '',
+    defaultRestSeconds: 90,
+    hiddenFromLibrary: false,
+  })
+  await addTemplateExercise({
+    sessionTemplateId: templateId,
+    exerciseId,
+    targetSets,
+    targetRepRange,
+  })
+}
+
+async function createPlan() {
+  const programId = await createProgram('Upper / Lower')
+  const templateId = await addSessionTemplate(programId, 'Upper A')
+  await addMovement(templateId, 'Incline press', 3, '8–12')
+  await addMovement(templateId, 'Cable fly', 2, '')
+  await setProgramActive(programId)
+  return { programId, templateId }
+}
+
 // Reads the rendered DOM order of the main cards, which is the actual claim:
 // the workout has to come before the briefing, Coach, and note cards.
 function cardOrder(): string[] {
@@ -48,7 +81,7 @@ function cardOrder(): string[] {
   const root = document.body
   const primary = root.querySelector('#today-primary-heading')
   const coach = screen.queryByRole('button', { name: /ask coach/i })
-  const note = screen.queryByText(/note for ai/i)
+  const note = screen.queryByRole('button', { name: /add ai note/i })
   const nodes: Array<[string, Element | null]> = [
     ['primary', primary],
     ['coach', coach],
@@ -68,11 +101,117 @@ function cardOrder(): string[] {
 
 beforeEach(async () => {
   navigate.mockReset()
+  useActiveWorkout.setState({ sessionId: null })
   await Promise.all(db.tables.map((table) => table.clear()))
   localStorage.clear()
 })
 
+afterEach(() => vi.restoreAllMocks())
+
 describe('Today screen (browser)', () => {
+  it('previews the ordered targets and starts the template with its check-in still pending', async () => {
+    const { programId, templateId } = await createPlan()
+    renderToday()
+    const start = await screen.findByRole('button', { name: 'Start workout' })
+    expect(screen.getByText('Upper / Lower · 2 exercises · 5 sets')).toBeTruthy()
+    const rows = within(screen.getByRole('list', { name: 'Planned exercises' })).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('Incline press')).toBeTruthy()
+    expect(within(rows[0]).getByText('3 × 8–12')).toBeTruthy()
+    expect(within(rows[1]).getByText('Cable fly')).toBeTruthy()
+    expect(within(rows[1]).getByText('2 sets')).toBeTruthy()
+    expect(await db.workoutSessions.count()).toBe(0)
+
+    await userEvent.click(start)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/workout'))
+    expect(navigate).toHaveBeenCalledTimes(1)
+    const workouts = await db.workoutSessions.toArray()
+    expect(workouts).toHaveLength(1)
+    expect(workouts[0]).toMatchObject({
+      id: useActiveWorkout.getState().sessionId,
+      sessionTemplateId: templateId,
+      programId,
+      preWorkoutCheckIn: null,
+      completedAt: null,
+      exerciseSnapshot: [{ targetSets: 3 }, { targetSets: 2 }],
+    })
+  })
+
+  it('keeps the device indicator in the header and Coach and AI note actions available', async () => {
+    await createPlan()
+    renderToday()
+    const header = screen.getByRole('banner')
+    expect(await within(header).findByRole('button', { name: 'On this device only' })).toBeTruthy()
+    expect(within(header).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings')
+    await screen.findByRole('button', { name: 'Add AI note' })
+    expect(cardOrder()).toEqual(['primary', 'coach', 'note'])
+    await userEvent.click(screen.getByRole('button', { name: 'Add AI note' }))
+    expect(screen.getByRole('textbox')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Ask Coach' }))
+    expect(navigate).toHaveBeenCalledWith('/coach')
+  })
+
+  it('keeps a long plan compact and reveals the remaining prescriptions on request', async () => {
+    const { templateId } = await createPlan()
+    for (const name of ['Chest press', 'Push-up', 'Machine fly']) {
+      await addMovement(templateId, name, 1, '10')
+    }
+    renderToday()
+    const expand = await screen.findByRole('button', { name: 'Show all 5 exercises' })
+    expect(screen.queryByText('Machine fly')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Start workout' })).toBeTruthy()
+    await userEvent.click(expand)
+    expect(screen.getByText('Machine fly')).toBeTruthy()
+    expect(expand.getAttribute('aria-expanded')).toBe('true')
+    await userEvent.click(expand)
+    expect(screen.queryByText('Machine fly')).toBeNull()
+  })
+
+  it('rotates to the next plan and preserves previews for alternate sessions', async () => {
+    const { programId, templateId } = await createPlan()
+    const nextId = await addSessionTemplate(programId, 'Lower A')
+    await addMovement(nextId, 'Squat', 1, '5')
+    const template = await db.sessionTemplates.get(templateId)
+    const program = await db.programs.get(programId)
+    const active = await startSession(template!, { ...program!, isActive: true })
+    await recordPreWorkoutCheckIn(active, null)
+    await endSession(active)
+    renderToday()
+    await screen.findByRole('heading', { name: 'Lower A' })
+    expect(screen.getByText('Upper / Lower · 1 exercise · 1 set')).toBeTruthy()
+    await userEvent.click(screen.getByText('Or pick a session'))
+    await userEvent.click(screen.getByRole('button', { name: 'Upper A' }))
+    expect(navigate).toHaveBeenCalledWith(`/preview/${templateId}`)
+    expect(await db.workoutSessions.count()).toBe(1)
+  })
+
+  it('never replaces an unfinished workout from a stale plan without confirmation', async () => {
+    await createPlan()
+    renderToday()
+    const start = await screen.findByRole('button', { name: 'Start workout' })
+    const other = await startSession(null, null)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await userEvent.click(start)
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(navigate).not.toHaveBeenCalled()
+    expect((await db.workoutSessions.get(other))?.completedAt).toBeNull()
+    expect(start.matches(':disabled')).toBe(false)
+  })
+
+  it('refreshes a stale suggestion when the active program changes', async () => {
+    await createPlan()
+    renderToday()
+    const start = await screen.findByRole('button', { name: 'Start workout' })
+    const other = await createProgram('New plan')
+    await addSessionTemplate(other, 'Leg day')
+    await setProgramActive(other)
+    await userEvent.click(start)
+    expect(await screen.findByRole('heading', { name: 'Leg day' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toMatch(/no longer available/)
+    expect(navigate).not.toHaveBeenCalled()
+    expect(await db.workoutSessions.count()).toBe(0)
+  })
+
   it('shows a create-program entry action on a fresh install', async () => {
     renderToday()
 
@@ -132,6 +271,7 @@ describe('Today screen (browser)', () => {
     const resume = await screen.findByRole('button', { name: /resume/i })
 
     expect(cardOrder()[0]).toBe('primary')
+    expect(screen.queryByRole('button', { name: 'Start workout' })).toBeNull()
     await userEvent.click(resume)
     expect(navigate).toHaveBeenCalledWith('/workout')
   })

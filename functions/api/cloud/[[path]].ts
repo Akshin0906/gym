@@ -11,6 +11,11 @@ import {
   type D1Database,
   type D1PreparedStatement,
 } from '../../lib/cloudAuth'
+import {
+  sanitizeBriefing,
+  sanitizeBriefingInputSummary,
+} from '../../../src/lib/briefingFields'
+import { supportsSnapshotWrites } from '../../../src/lib/snapshotProtocol'
 
 type Mode = 'push' | 'normal' | 'light' | 'deload' | 'rest'
 type MemoryType = 'workout' | 'two_week' | 'four_month'
@@ -747,6 +752,21 @@ function assertExportPayload(raw: unknown): { schemaVersion: number } {
   return { schemaVersion: raw.schemaVersion }
 }
 
+// The phone also caches briefings inside backups. Only touch the parsed
+// request/response copy. Historical rows and Coach receipts stay intact.
+function sanitizeSnapshotBriefings(payload: unknown): unknown {
+  if (
+    isObject(payload) &&
+    isObject(payload.data) &&
+    Array.isArray(payload.data.dailyBriefings)
+  ) {
+    payload.data.dailyBriefings = payload.data.dailyBriefings.map((row: unknown) =>
+      isObject(row) ? sanitizeBriefing(row) : row,
+    )
+  }
+  return payload
+}
+
 function snapshotResponse(row: SnapshotRow): unknown {
   return {
     id: row.id,
@@ -754,12 +774,12 @@ function snapshotResponse(row: SnapshotRow): unknown {
     updatedAt: row.updated_at,
     sourceDevice: row.source_device,
     schemaVersion: row.schema_version,
-    payload: parseJson(row.payload_json),
+    payload: sanitizeSnapshotBriefings(parseJson(row.payload_json)),
   }
 }
 
 function briefingResponse(row: BriefingRow): unknown {
-  return {
+  return sanitizeBriefing({
     briefingDate: row.briefing_date,
     createdAt: row.created_at,
     source: row.source,
@@ -771,7 +791,7 @@ function briefingResponse(row: BriefingRow): unknown {
     inputSummary: row.input_summary_json
       ? parseJson(row.input_summary_json)
       : null,
-  }
+  })
 }
 
 function memoryStateResponse(row: MemoryStateRow): unknown {
@@ -879,6 +899,12 @@ export async function readJsonBodyWithLimit(
 async function handlePutSnapshot(ctx: PagesContext): Promise<Response> {
   const session = await readCloudSession(ctx.request, ctx.env)
   if (!session) return json(401, { error: 'unauthorized' })
+  if (!supportsSnapshotWrites(ctx.request)) {
+    return json(409, {
+      error: 'snapshot_client_update_required',
+      detail: 'Reopen the app to update it and sync the edits saved on this device.',
+    })
+  }
 
   let uploadMode: SnapshotUploadMode
   let reservations: CoachReservation[]
@@ -1027,7 +1053,7 @@ async function handlePutSnapshot(ctx: PagesContext): Promise<Response> {
     expectedSnapshotUpdatedAt === null
       ? ([SNAPSHOT_ID] as const)
       : ([SNAPSHOT_ID, expectedSnapshotUpdatedAt] as const)
-  const writeResult = await ctx.env.WORKOUT_DB.prepare(
+  const committed = await ctx.env.WORKOUT_DB.prepare(
     `INSERT INTO workout_snapshots
        (id, created_at, updated_at, source_device, schema_version, payload_json)
      SELECT ?, ?, ?, ?, ?, ?
@@ -1041,7 +1067,8 @@ async function handlePutSnapshot(ctx: PagesContext): Promise<Response> {
        END,
        source_device = excluded.source_device,
        schema_version = excluded.schema_version,
-       payload_json = excluded.payload_json`,
+       payload_json = excluded.payload_json
+     RETURNING id, created_at, updated_at, source_device, schema_version, payload_json`,
   )
     .bind(
       SNAPSHOT_ID,
@@ -1049,16 +1076,16 @@ async function handlePutSnapshot(ctx: PagesContext): Promise<Response> {
       now,
       sourceDevice,
       schemaVersion,
-      JSON.stringify(body),
+      JSON.stringify(sanitizeSnapshotBriefings(body)),
       ...reservationWriteValues,
       ...snapshotVersionWriteValues,
     )
-    .run()
+    .first<SnapshotRow>()
 
   // The conditional write closes the check/write race: if a reservation was
   // created, finalized, corrupted, or transferred after preflight, this upload
   // must be retried from fresh Coach state instead of publishing stale data.
-  if ((writeResult.meta?.changes ?? 0) !== 1) {
+  if (!committed) {
     const latestSnapshotUpdatedAt = await readSnapshotUpdatedAt(
       ctx.env.WORKOUT_DB,
     )
@@ -1068,8 +1095,9 @@ async function handlePutSnapshot(ctx: PagesContext): Promise<Response> {
     return reservationConflict('coach_action_reservation_changed')
   }
 
-  const row = await readSnapshot(ctx.env.WORKOUT_DB)
-  return json(200, { snapshot: row ? snapshotResponse(row) : null })
+  // A later writer may already own the mirror when this response arrives.
+  // Acknowledge the version and payload produced by this exact write.
+  return json(200, { snapshot: snapshotResponse(committed) })
 }
 
 // Kept in step with BriefingModeReason in src/db/types.ts. The edge worker does
@@ -1094,12 +1122,6 @@ export function assertBriefingSections(raw: unknown): string {
     600,
   )
   const why = assertTrimmedStringArray(raw.why, 'sections.why', 400)
-  const recoveryStatus = raw.recoveryStatus
-  const ouraRecovery = assertTrimmedString(
-    raw.ouraRecovery,
-    'sections.ouraRecovery',
-    500,
-  )
   const trainingTrend = assertTrimmedString(
     raw.trainingTrend,
     'sections.trainingTrend',
@@ -1116,14 +1138,6 @@ export function assertBriefingSections(raw: unknown): string {
   if (watchOuts.length > 3) {
     throw new Error('sections.watchOuts must have at most 3 items')
   }
-  if (
-    recoveryStatus !== undefined &&
-    recoveryStatus !== 'fresh' &&
-    recoveryStatus !== 'stale' &&
-    recoveryStatus !== 'unavailable'
-  ) {
-    throw new Error('sections.recoveryStatus must be fresh, stale, or unavailable')
-  }
   // Supervisor-owned reason for the mode. Optional so a rolled-back runner that
   // does not send it still publishes, and a closed enum so an unexpected value
   // is rejected rather than stored and rendered.
@@ -1137,8 +1151,6 @@ export function assertBriefingSections(raw: unknown): string {
   return JSON.stringify({
     todaysCall,
     why,
-    ...(recoveryStatus ? { recoveryStatus } : {}),
-    ouraRecovery,
     trainingTrend,
     watchOuts,
     ...(modeReasonLabel ? { modeReasonLabel } : {}),
@@ -1240,7 +1252,9 @@ async function handlePutBriefing(
   const existing = await readBriefing(ctx.env.WORKOUT_DB, date)
 
   const inputSummaryJson =
-    body.inputSummary === undefined ? null : JSON.stringify(body.inputSummary)
+    body.inputSummary === undefined
+      ? null
+      : JSON.stringify(sanitizeBriefingInputSummary(body.inputSummary))
   const createdAt = Date.now()
 
   // Idempotent PUT: a retried or corrected briefing for the same date replaces
@@ -1671,7 +1685,36 @@ function validateAtomicBriefing(raw: unknown): ValidatedAtomicBriefing {
     inputSummaryJson:
       raw.inputSummary === undefined || raw.inputSummary === null
         ? null
-        : JSON.stringify(raw.inputSummary),
+        : JSON.stringify(sanitizeBriefingInputSummary(raw.inputSummary)),
+  }
+}
+
+// Old receipts bind the exact normalized field order, including two retired
+// sections. Reconstruct that identity only for hashing a legacy request.
+// Persist and return the same training-only projection as for new requests.
+function briefingForReceiptFingerprint(
+  briefing: ValidatedAtomicBriefing,
+  raw: unknown,
+): ValidatedAtomicBriefing {
+  if (
+    !isObject(raw) ||
+    !isObject(raw.sections) ||
+    typeof raw.sections.ouraRecovery !== 'string'
+  ) {
+    return briefing
+  }
+
+  const { todaysCall, why, ...rest } = JSON.parse(briefing.sectionsJson)
+  return {
+    ...briefing,
+    sectionsJson: JSON.stringify({
+      todaysCall,
+      why,
+      recoveryStatus: raw.sections.recoveryStatus,
+      ouraRecovery: raw.sections.ouraRecovery.trim(),
+      ...rest,
+    }),
+    inputSummaryJson: raw.inputSummary == null ? null : JSON.stringify(raw.inputSummary),
   }
 }
 
@@ -1802,7 +1845,7 @@ async function handleAtomicPublish(
       expectedSnapshotUpdatedAt,
       expectedMemoryRevision: memoryRevision,
       memory: { state, items },
-      briefing,
+      briefing: briefingForReceiptFingerprint(briefing, body.briefing),
     }),
   )
   const replay = await readCommittedPublish(

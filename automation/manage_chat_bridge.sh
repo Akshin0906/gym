@@ -85,7 +85,7 @@ PY
 
 # Pinned alongside the value in chat_bridge.py so a package whose guide and code
 # disagree about the version fails the install.
-CHAT_EVIDENCE_GUIDE_VERSION="2026-09-08-shared-evidence-guide-v1"
+CHAT_EVIDENCE_GUIDE_VERSION="2026-12-14-training-only-v2"
 
 deploy_release() {
   mkdir -p "$RUNTIME_ROOT/releases" "$RUNTIME_ROOT/logs" "$RUNTIME_ROOT/state"

@@ -7,11 +7,10 @@ import {
   type D1Database,
   type D1PreparedStatement,
 } from '../../lib/cloudAuth'
+import { supportsSnapshotWrites } from '../../../src/lib/snapshotProtocol'
 
-// Every effort a stored row may carry and the API will accept. `medium` and
-// `xhigh` were the defaults of bridge <= 1.4 on `gpt-5.6-sol`; `gpt-6-astra`
-// advertises all three, so a client that has not reloaded yet is not stranded
-// mid-rollout. The current app composes at `high`.
+// Keep earlier clients, queued jobs, and historical transcript rows valid
+// across changes to the Coach composer's default effort.
 type ReasoningEffort = 'medium' | 'high' | 'xhigh'
 const REQUEST_EFFORTS: readonly ReasoningEffort[] = ['medium', 'high', 'xhigh']
 type MessageRole = 'user' | 'assistant'
@@ -1730,6 +1729,9 @@ async function handleReserveProposal(
   proposalId: string,
 ): Promise<Response> {
   if (!validOpaqueId(proposalId)) throw new ApiError(400, 'invalid_proposal_id')
+  if (!supportsSnapshotWrites(ctx.request)) {
+    throw new ApiError(409, 'snapshot_client_update_required', 'Reopen the app to update it before applying a Coach change.')
+  }
   const body = await readJsonBody(ctx.request)
   const expectedUpdatedAt = body.expectedUpdatedAt
   if (
@@ -1865,6 +1867,97 @@ async function handleReserveProposal(
     proposal: proposalResponse(reserved),
     replayed: false,
   })
+}
+
+interface RecoveryProposal {
+  id: string
+  status: ProposalRow['status'] | null
+  result_json: string | null
+}
+
+async function handleRecoverUnpublished(ctx: PagesContext): Promise<Response> {
+  const { proposalIds, snapshotUpdatedAt } = await readJsonBody(ctx.request)
+  if (!Array.isArray(proposalIds) || proposalIds.length === 0 ||
+    !proposalIds.every((id): id is string => typeof id === 'string' && validOpaqueId(id)) ||
+    new Set(proposalIds).size !== proposalIds.length ||
+    typeof snapshotUpdatedAt !== 'number' || !Number.isSafeInteger(snapshotUpdatedAt) || snapshotUpdatedAt < 0) {
+    throw new ApiError(400, 'invalid_recovery_request', 'Review the cloud copy again in Settings.')
+  }
+  const session = await currentDeviceSession(ctx)
+  const db = ctx.env.WORKOUT_DB
+  const snapshotChanged = () => new ApiError(409, 'snapshot_version_changed', 'The cloud copy changed. Review it again in Settings.')
+  // Fetch the version and receipt data together. Every change to the snapshot
+  // increments its version, which is checked again inside the guarded write.
+  const snapshot = await db.prepare('SELECT updated_at, payload_json FROM workout_snapshots WHERE id = ?')
+    .bind(SNAPSHOT_ID).first<{ updated_at: number; payload_json: string }>()
+  if (snapshot?.updated_at !== snapshotUpdatedAt) throw snapshotChanged()
+  const payload = parseJson(snapshot.payload_json)
+  if (!isObject(payload) || !isObject(payload.data)) throw new ApiError(409, 'invalid_cloud_snapshot', 'Review a valid cloud copy before recovering Coach changes.')
+  const receipts = payload.data.chatActionReceipts === undefined ? [] : payload.data.chatActionReceipts
+  if (!Array.isArray(receipts) || !receipts.every((row) => isObject(row) && typeof row.proposalId === 'string')) {
+    throw new ApiError(409, 'invalid_cloud_receipts', 'Cloud Coach receipts could not be verified. Keep your device copy.')
+  }
+  const requestedIds = new Set(proposalIds)
+  if (receipts.some((row) => requestedIds.has(row.proposalId))) {
+    throw new ApiError(409, 'coach_receipt_already_published', 'The cloud already contains one of these Coach changes. Review the cloud copy again.')
+  }
+
+  // Include missing proposals in the observations. They can be legitimate
+  // after transcript retention. Never reopen a terminal or unreserved proposal.
+  const { results: observed } = await db.prepare(
+    `SELECT ids.value AS id, p.status, p.result_json
+     FROM json_each(?) ids
+     LEFT JOIN codex_chat_action_proposals p ON p.id = ids.value AND p.conversation_id = ?`,
+  ).bind(JSON.stringify(proposalIds), CONVERSATION_ID).all<RecoveryProposal>()
+  if (observed?.length !== proposalIds.length) throw new ApiError(409, 'proposal_state_invalid', 'Refresh Coach and review the cloud copy again.')
+  const ownedIds: string[] = []
+  for (const row of observed) {
+    if (row.status === null || row.status === 'dismissed' || row.status === 'failed') continue
+    if (row.status !== 'proposed') {
+      throw new ApiError(409, 'proposal_already_applied', 'Coach already recorded this change as applied. Keep your device copy and review the cloud history.')
+    }
+    if (row.result_json === null) continue
+    const reservation = parseProposalReservation(row.result_json)
+    if (!reservation) throw new ApiError(409, 'proposal_state_invalid', 'Coach could not verify the reservation. Keep your device copy.')
+    if (reservation.ownerSessionId !== session.id) throw reservationUnavailableError()
+    ownedIds.push(row.id)
+  }
+  const now = Date.now()
+  const guard = `WITH safe AS MATERIALIZED (
+       SELECT 1 WHERE EXISTS (SELECT 1 FROM workout_snapshots WHERE id = ? AND updated_at = ?)
+       AND EXISTS (SELECT 1 FROM cloud_auth_sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?)
+       AND NOT EXISTS (
+         SELECT 1 FROM json_each(?) expected
+         LEFT JOIN codex_chat_action_proposals p
+           ON p.id = json_extract(expected.value, '$.id') AND p.conversation_id = ?
+         WHERE p.status IS NOT json_extract(expected.value, '$.status')
+            OR p.result_json IS NOT json_extract(expected.value, '$.result_json')
+       )
+     )`
+  const guardValues = [SNAPSHOT_ID, snapshotUpdatedAt, session.id, now, JSON.stringify(observed), CONVERSATION_ID]
+  let recovered: boolean
+  if (ownedIds.length === 0) {
+    // A successful no-op authorizes the eventual device restore as well.
+    // The observed unreserved or missing proposals must still be safe.
+    const check = await db.prepare(`${guard} SELECT 1 FROM safe`).bind(...guardValues).all()
+    recovered = check.results?.length === 1
+  } else {
+    const failure = JSON.stringify({
+      _kind: 'coach_unpublished_recovery_v1',
+      error: 'The device chose the cloud copy and released this unpublished change.',
+    })
+    const update = await db.prepare(`${guard}
+       UPDATE codex_chat_action_proposals SET status = 'failed', result_json = ?, updated_at = MAX(updated_at + 1, ?)
+       WHERE conversation_id = ? AND id IN (SELECT value FROM json_each(?))
+         AND EXISTS (SELECT 1 FROM safe)
+       RETURNING id`,
+    ).bind(...guardValues, failure, now, CONVERSATION_ID, JSON.stringify(ownedIds)).all<{ id: string }>()
+    recovered = update.results?.length === ownedIds.length
+  }
+  if (!recovered) {
+    throw new ApiError(409, 'coach_recovery_changed', 'The cloud, pairing, or Coach reservation changed. Review the cloud copy again.')
+  }
+  return json(200, { recovered: true })
 }
 
 async function handleProposalResult(
@@ -2813,6 +2906,9 @@ export const onRequest = async (ctx: PagesContext): Promise<Response> => {
       return await handleDeleteConversation(ctx.env.WORKOUT_DB)
     }
 
+    if (path === 'proposals/recover-unpublished' && method === 'POST') {
+      return await handleRecoverUnpublished(ctx)
+    }
     const proposalReserveMatch = path.match(/^proposals\/([^/]+)\/reserve$/)
     if (proposalReserveMatch && method === 'POST') {
       return await handleReserveProposal(ctx, proposalReserveMatch[1])

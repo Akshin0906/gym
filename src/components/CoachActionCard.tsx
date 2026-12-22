@@ -7,8 +7,10 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react'
+import { Link } from 'react-router'
 import { parseCoachActionPlan } from '../db/repositories/chatActions'
 import type { CoachLiveContext } from '../lib/chatContext'
+import { SnapshotHistoryConflictError } from '../lib/cloud'
 import type {
   CoachAction,
   CoachActionPlan,
@@ -19,6 +21,7 @@ import { MUSCLE_LABEL } from '../lib/muscles'
 
 type ContextProgram = CoachLiveContext['programs'][number]
 type ContextSavedWorkout = ContextProgram['sessions'][number]
+const cloudConflictMessage = new SnapshotHistoryConflictError().message
 
 interface LocatedSavedWorkout {
   program: ContextProgram
@@ -666,6 +669,7 @@ export function CoachActionCard({
   busy,
   interactionLocked,
   error,
+  onRetrySync,
   onApply,
   onDismiss,
 }: {
@@ -674,6 +678,7 @@ export function CoachActionCard({
   busy: boolean
   interactionLocked: boolean
   error: string | null
+  onRetrySync?: () => void
   onApply: () => void
   onDismiss: () => void
 }) {
@@ -844,6 +849,9 @@ export function CoachActionCard({
                 error ??
                 remoteError ??
                 'The data this plan would change has been updated. Ask Coach for an updated plan.'}
+              {(error ?? remoteError) === cloudConflictMessage && (
+                <Link to="/settings" className="block py-2 font-semibold underline">Restore from cloud</Link>
+              )}
             </span>
           </div>
         )}
@@ -851,11 +859,18 @@ export function CoachActionCard({
         {syncWarning && (
           <div className="mt-3 flex gap-2 rounded-xl px-3 py-2 text-xs leading-5 bg-amber-950/35 text-amber-100 border border-amber-800/50">
             <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-            <span>
-              Saved on this device, but cloud sync failed. Future AI Insights
-              cannot use it yet; retry Sync now in Settings.
-            </span>
+            <span>Saved on this device. Cloud sync is pending.</span>
           </div>
+        )}
+        {onRetrySync && (
+          <button
+            type="button"
+            onClick={onRetrySync}
+            disabled={controlsLocked}
+            className="mt-1 min-h-11 text-sm font-semibold text-[var(--color-accent)] disabled:opacity-50"
+          >
+            {busy ? 'Syncing…' : 'Retry sync'}
+          </button>
         )}
       </div>
 

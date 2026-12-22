@@ -158,7 +158,8 @@ export async function recordSyncSuccess(args: {
   const now = args.now ?? Date.now()
   const result = await db.transaction('rw', db.syncState, async () => {
     const current = withDefaults(await db.syncState.get(LOCAL_SYNC_STATE_ID))
-    if (!fenceMatches(current, args.fence)) {
+    if (!fenceMatches(current, args.fence) ||
+      (current.lastSyncedCloudUpdatedAt !== null && args.cloudUpdatedAt < current.lastSyncedCloudUpdatedAt)) {
       // Stale reply from a superseded dataset or session. Discard it entirely:
       // the current data stays pending and will be uploaded on its own.
       return { applied: false, state: current }
@@ -243,9 +244,9 @@ export async function clearAutoSyncBackoff(): Promise<void> {
 }
 
 // Pairing changes fence every in-flight cloud operation. The device keeps its
-// local data and its local revision; it only forgets what it believed about a
-// mirror it can no longer speak for. A reply from before the change carries the
-// old authEpoch and is discarded by recordSyncSuccess.
+// dataset and its last acknowledged cloud version. Reset the session watermark
+// so a new pairing checks the mirror before uploading. An earlier response
+// carries the old authEpoch and is discarded by recordSyncSuccess.
 export async function advanceAuthEpoch(): Promise<number> {
   const next = await db.transaction('rw', db.syncState, async () => {
     const current = withDefaults(await db.syncState.get(LOCAL_SYNC_STATE_ID))
@@ -255,7 +256,8 @@ export async function advanceAuthEpoch(): Promise<number> {
       authEpoch: current.authEpoch + 1,
       syncedRevision: 0,
       lastSyncedAt: null,
-      lastSyncedCloudUpdatedAt: null,
+      // Keep the dataset’s last accepted cloud version across a re-pair.
+      // A new session does not authorize replacing a newer snapshot.
       lastSyncError: null,
       failedAttempts: 0,
       nextAutoAttemptAt: null,
@@ -298,7 +300,7 @@ export async function markDatasetReplacedInTransaction(
     syncedRevision: cloudUpdatedAt === undefined ? 0 : localRevision,
     pendingSince: cloudUpdatedAt === undefined ? now : null,
     lastSyncedAt: cloudUpdatedAt === undefined ? null : now,
-    lastSyncedCloudUpdatedAt: cloudUpdatedAt ?? null,
+    lastSyncedCloudUpdatedAt: cloudUpdatedAt ?? previous.lastSyncedCloudUpdatedAt,
     lastMutationAt: now,
     datasetEpoch: previous.datasetEpoch + 1,
     // The session is unchanged by a restore, so the auth fence carries over.

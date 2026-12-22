@@ -1,5 +1,6 @@
 import { db } from '../schema'
 import type { DailyBriefing } from '../types'
+import { sanitizeBriefing } from '../../lib/briefingFields'
 
 export async function upsertDailyBriefing(
   briefing: DailyBriefing,
@@ -10,5 +11,6 @@ export async function upsertDailyBriefing(
 export async function getLatestDailyBriefing(): Promise<
   DailyBriefing | undefined
 > {
-  return db.dailyBriefings.orderBy('briefingDate').reverse().first()
+  const latest = await db.dailyBriefings.orderBy('briefingDate').reverse().first()
+  return latest && sanitizeBriefing(latest)
 }

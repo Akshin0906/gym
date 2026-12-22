@@ -37,19 +37,12 @@ from typing import Any, Callable, Iterator
 
 
 BRIDGE_VERSION = "1.5"
-MODEL = "gpt-6-astra"
-# Every effort `gpt-6-astra` advertises and this bridge will execute. A job
-# queued by an older client at `medium` or `xhigh` is still runnable, so a
-# rollout never strands work that is already in the queue.
+MODEL = "gpt-6.3-astra"
+# The queue contract includes earlier clients' explicit efforts. Always
+# run those as requested so completions match their persisted job.
 ALLOWED_EFFORTS = {"medium", "high", "xhigh"}
-# The product default for newly composed messages. It is a policy choice, not a
-# catalog limitation, and the bridge never silently substitutes a different
-# model or effort for the one a job actually requested.
-DEFAULT_EFFORT = "high"
-# Efforts written by bridge <= 1.4 against `gpt-5.6-sol`. They stay readable and
-# executable; the distinction exists so telemetry can say which rows predate the
-# default switch without rewriting them.
-LEGACY_DEFAULT_EFFORTS = {"medium", "xhigh"}
+DEFAULT_EFFORT = "xhigh"
+LEGACY_DEFAULT_EFFORTS = ALLOWED_EFFORTS - {DEFAULT_EFFORT}
 MUSCLE_GROUPS = {
     "chest",
     "back",
@@ -67,7 +60,7 @@ MUSCLE_GROUPS = {
 # The shared, versioned evidence guide. The same reviewed file is appended to
 # the daily briefing prompt; this runtime has no browsing or tools, so curated
 # guidance only reaches it because it ships in the package.
-EVIDENCE_GUIDE_VERSION = "2026-09-08-shared-evidence-guide-v1"
+EVIDENCE_GUIDE_VERSION = "2026-12-14-training-only-v2"
 EVIDENCE_GUIDE_FILENAME = "evidence_guide.md"
 EVIDENCE_GUIDE_HEADING = "## Shared training-evidence guide (curated, versioned)"
 EVIDENCE_GUIDE_MAX_BYTES = 32_768
@@ -473,7 +466,7 @@ class IdleClaimBackoff:
 
 
 def validate_effort(value: Any) -> str:
-    """Accept any effort the configured model advertises.
+    """Accept the efforts supported by the Coach queue.
 
     A missing value means the caller expressed no preference and gets the
     current default. Anything else is executed exactly as requested: the bridge
@@ -949,6 +942,8 @@ class AppServerClient:
             "--disable",
             "unified_exec",
             "--disable",
+            "view_image",
+            "--disable",
             "workspace_dependencies",
             "-c",
             'approval_policy="never"',
@@ -958,8 +953,6 @@ class AppServerClient:
             'web_search="disabled"',
             "-c",
             "tools.web_search=false",
-            "-c",
-            "tools.view_image=false",
             "-c",
             "features.apps=false",
             "-c",
@@ -1219,7 +1212,7 @@ class AppServerClient:
                 "sandbox_mode": "read-only",
                 "web_search": "disabled",
                 "allow_login_shell": False,
-                "tools": {"web_search": False, "view_image": False},
+                "tools": {"web_search": False},
                 "agents": {"enabled": False},
                 "apps": {"_default": {"enabled": False}},
                 "features": {
@@ -1227,6 +1220,7 @@ class AppServerClient:
                     "multi_agent": False,
                     "memories": False,
                     "hooks": False,
+                    "view_image": False,
                 },
                 "memories": {"generate_memories": False},
             },
@@ -1281,7 +1275,7 @@ class AppServerClient:
         output_schema: dict[str, Any],
         on_wait: Callable[[], None],
     ) -> str:
-        validate_effort(effort)
+        effort = validate_effort(effort)
         result = require_object(
             self.request(
                 "turn/start",
@@ -2524,7 +2518,7 @@ def doctor(config: Config) -> int:
         "schema": False,
         "cloudCredential": False,
         "chatgptLogin": False,
-        "modelSupportsHigh": False,
+        "modelSupportsDefaultEffort": False,
         "stableApiOnly": True,
     }
     app: AppServerClient | None = None
@@ -2566,7 +2560,7 @@ def doctor(config: Config) -> int:
                 for item in entry.get("supportedReasoningEfforts", [])
                 if isinstance(item, dict)
             }
-            checks["modelSupportsHigh"] = "high" in efforts
+            checks["modelSupportsDefaultEffort"] = DEFAULT_EFFORT in efforts
             checks["modelSupportsLegacyEfforts"] = sorted(
                 effort for effort in LEGACY_DEFAULT_EFFORTS if effort in efforts
             )
@@ -2583,7 +2577,7 @@ def doctor(config: Config) -> int:
         "schema",
         "cloudCredential",
         "chatgptLogin",
-        "modelSupportsHigh",
+        "modelSupportsDefaultEffort",
         "stableApiOnly",
     )
     checks["ok"] = all(checks.get(name) is True for name in required)

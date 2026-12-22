@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Trusted local supervisor for the workout app's daily Codex insight.
 
-The supervisor owns credentials, cloud I/O, Oura synchronization, retries,
+The supervisor owns credentials, cloud I/O, retries,
 locking, validation, and publishing. Codex receives one sanitized prompt in a
 clean environment with no tools and returns a schema-constrained JSON object.
 """
@@ -67,7 +67,6 @@ from briefing.constants import (  # noqa: F401
     EVIDENCE_GUIDE_VERSION,
     BRIEFING_HEADLINE_MAX,
     BRIEFING_REASON_MAX,
-    BRIEFING_RECOVERY_MAX,
     BRIEFING_TODAYS_CALL_MAX,
     BRIEFING_TREND_MAX,
     BRIEFING_WATCH_OUT_MAX,
@@ -109,10 +108,6 @@ from briefing.constants import (  # noqa: F401
     RECENT_GENERAL_NOTE_LIMIT,
     RECENT_SAFETY_NOTE_LIMIT,
     RECENT_SESSION_EPISODE_LIMIT,
-    RECOVERY_DIAGNOSTIC_FIELDS,
-    RECOVERY_FINGERPRINT_VERSION,
-    RECOVERY_FRESHNESS_POLICY,
-    RECOVERY_STATUSES,
     REST_RED_FLAG_RE,
     RUNNER_VERSION,
     SAFETY_CONTEXT_RE,
@@ -130,7 +125,6 @@ from briefing.primitives import (  # noqa: F401
     finite_number,
     pacific_date_start_ms,
     pacific_day_start_ms,
-    parse_iso_datetime,
     require_bounded_string,
     require_epoch_ms,
     require_object,
@@ -187,22 +181,6 @@ from briefing.measurement import (  # noqa: F401
     target_range_comparability,
     top_estimated_one_rep_max,
 )
-from briefing.recovery import (  # noqa: F401
-    briefing_matches_current_contract,
-    briefing_recovery_diagnostics,
-    display_metric,
-    is_model_sync_warning,
-    model_recovery_context,
-    parse_recovery_day,
-    recovery_status_diagnostics,
-    sanitize_recovery,
-    sanitized_recovery_record,
-    trusted_recovery_fingerprint,
-    trusted_recovery_summary,
-    trusted_snapshot_warning,
-    unavailable_recovery,
-    valid_recovery_fingerprint,
-)
 from briefing.cloudclient import (  # noqa: F401
     CloudClient,
     RejectRedirectHandler,
@@ -215,7 +193,6 @@ from briefing.evidence import (  # noqa: F401
     build_model_input_bundle,
     build_older_periodic_summaries,
     build_periodic_candidate_digest,
-    build_recovery_lane,
     build_session_episode,
     build_session_safety_events,
     build_user_context,
@@ -251,6 +228,9 @@ from briefing.memory import (  # noqa: F401
     trusted_summary_records,
 )
 from briefing.validation import (  # noqa: F401
+    briefing_matches_current_contract,
+    is_model_sync_warning,
+    trusted_snapshot_warning,
     validate_memory_item,
     validate_model_output,
     validate_snapshot,
@@ -274,6 +254,7 @@ CODEX_RUNTIME_FILES = frozenset(
         ".personality_migration",
         ".sandbox_migration",
         "auth.json",
+        "auth.lock",
         "installation_id",
         "models_cache.json",
     }
@@ -297,24 +278,24 @@ CODEX_SQLITE_FILE_RE = re.compile(
 
 CODEX_SYSTEM_SKILLS_MARKER_RE = re.compile(r"[0-9a-f]{8,128}\n?\Z")
 
-CODEX_SYSTEM_SKILL_DIRS = frozenset(
+CODEX_COMMON_SYSTEM_SKILLS = frozenset(
     {
         "imagegen",
         "openai-docs",
-        "plugin-creator",
         "review-agent",
         "skill-creator",
         "skill-installer",
     }
 )
 
-# The disabled-path list above remains the superset across audited CLI releases.
-# CLI 0.165 removed plugin-creator from its generated bundle; accept that exact
-# layout as well as the older six-skill bundle, never arbitrary subsets.
+# Validate exact CLI bundles, but disable every known path before the CLI
+# runs, since it can replace its own bundle during an upgrade.
 CODEX_AUDITED_SYSTEM_SKILL_BUNDLES = (
-    CODEX_SYSTEM_SKILL_DIRS,
-    CODEX_SYSTEM_SKILL_DIRS - {"plugin-creator"},
+    CODEX_COMMON_SYSTEM_SKILLS | {"plugin-creator"},
+    CODEX_COMMON_SYSTEM_SKILLS,  # 0.165
+    CODEX_COMMON_SYSTEM_SKILLS | {"create-statusline", "match-settings-to-the-task"},  # 0.178
 )
+CODEX_SYSTEM_SKILL_DIRS = frozenset().union(*CODEX_AUDITED_SYSTEM_SKILL_BUNDLES)
 
 CODEX_CODE_MODE_HOST_DISABLED_DIAGNOSTIC = (
     "Code Mode is unavailable because code-mode host is disabled. Code mode will "
@@ -387,13 +368,11 @@ class Config:
     evidence_guide_file: Path
     schema_file: Path
     credential_file: Path
-    oura_root: Path
     app_url: str
     codex_override: str | None
     codex_model: str
     codex_effort: str
     codex_timeout_seconds: int
-    oura_timeout_seconds: int
     http_timeout_seconds: int
     http_retries: int
     retry_delay_seconds: float
@@ -401,9 +380,6 @@ class Config:
     run_retention_days: int
     schedule_hour: int
     schedule_minute: int
-    oura_grace_hour: int
-    oura_sync_days: int
-    oura_brief_days: int
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -454,12 +430,6 @@ class Config:
             credential_file=Path(
                 os.environ.get("WORKOUT_ENV_FILE", default_credential)
             ).expanduser(),
-            oura_root=Path(
-                os.environ.get(
-                    "WORKOUT_OURA_ROOT",
-                    automation_root / "oura-codex-health",
-                )
-            ).expanduser(),
             app_url=os.environ.get(
                 "WORKOUT_APP_URL", "https://workout-tracker-ay9.pages.dev"
             ).rstrip("/"),
@@ -470,7 +440,6 @@ class Config:
                 DEFAULT_CODEX_REASONING_EFFORT,
             ),
             codex_timeout_seconds=env_int("WORKOUT_CODEX_TIMEOUT_SECONDS", 1200),
-            oura_timeout_seconds=env_int("WORKOUT_OURA_TIMEOUT_SECONDS", 300),
             http_timeout_seconds=env_int("WORKOUT_HTTP_TIMEOUT_SECONDS", 30),
             http_retries=env_int("WORKOUT_HTTP_RETRIES", 3),
             retry_delay_seconds=env_float("WORKOUT_RETRY_DELAY_SECONDS", 1.0),
@@ -478,9 +447,6 @@ class Config:
             run_retention_days=env_int("WORKOUT_RUN_RETENTION_DAYS", 30),
             schedule_hour=env_int("WORKOUT_SCHEDULE_HOUR", 10, minimum=0),
             schedule_minute=env_int("WORKOUT_SCHEDULE_MINUTE", 30, minimum=0),
-            oura_grace_hour=env_int("WORKOUT_OURA_GRACE_HOUR", 12, minimum=0),
-            oura_sync_days=env_int("WORKOUT_OURA_SYNC_DAYS", 45),
-            oura_brief_days=env_int("WORKOUT_OURA_BRIEF_DAYS", 45),
         )
 
 def atomic_write_text(path: Path, value: str, mode: int = 0o600) -> None:
@@ -607,7 +573,7 @@ def resolve_codex_binary(override: str | None = None) -> Path:
     raise ConfigError(f"Codex executable not found; checked: {checked}")
 
 def clean_child_env() -> dict[str, str]:
-    """Minimal non-Codex child environment (used by the Oura companion)."""
+    """Start from an explicit environment without inherited credentials."""
     home = str(Path.home())
     env = {
         "HOME": home,
@@ -705,22 +671,6 @@ def clean_codex_env(config: Config) -> dict[str, str]:
 def is_schedule_ready(now: dt.datetime, hour: int, minute: int) -> bool:
     return (now.hour, now.minute) >= (hour, minute)
 
-def is_before_oura_grace(now: dt.datetime, grace_hour: int) -> bool:
-    return now.hour < grace_hour
-
-def should_wait_for_oura(
-    recovery_status: Any,
-    now: dt.datetime,
-    grace_hour: int,
-    *,
-    force: bool,
-) -> bool:
-    return (
-        recovery_status != "fresh"
-        and not force
-        and is_before_oura_grace(now, grace_hour)
-    )
-
 _ACTIVE_PROCESS: subprocess.Popen[str] | None = None
 
 @contextlib.contextmanager
@@ -802,65 +752,6 @@ def run_bounded(
                 _ACTIVE_PROCESS = None
         assert process is not None
         return int(process.returncode)
-
-def run_oura(config: Config, run_dir: Path, now: dt.datetime, logger: logging.Logger) -> dict[str, Any]:
-    if not config.oura_root.is_dir():
-        logger.warning("Oura project is unavailable; using workout history only")
-        return unavailable_recovery(now)
-    run_script = config.oura_root / "run_daily.sh"
-    if not run_script.is_file():
-        logger.warning("Oura run script is unavailable; using workout history only")
-        return unavailable_recovery(now)
-
-    oura_env = clean_child_env()
-    oura_env.update(
-        {
-            "OURA_SYNC_DAYS": str(config.oura_sync_days),
-            "OURA_BRIEF_DAYS": str(config.oura_brief_days),
-            "PYTHONDONTWRITEBYTECODE": "1",
-        }
-    )
-    try:
-        status = run_bounded(
-            ["/bin/bash", str(run_script)],
-            cwd=config.oura_root,
-            env=oura_env,
-            timeout=config.oura_timeout_seconds,
-            stdout_path=run_dir / "oura.stdout.log",
-            stderr_path=run_dir / "oura.stderr.log",
-        )
-    except TransientError:
-        status = 124
-
-    if status != 0:
-        logger.warning("Oura sync failed; rebuilding recovery from the local cache")
-        with contextlib.suppress(RunnerError, OSError):
-            run_bounded(
-                [
-                    "/usr/bin/python3",
-                    "-m",
-                    "oura_health",
-                    "brief",
-                    "--days",
-                    str(config.oura_brief_days),
-                    "--output",
-                    "reports/latest.md",
-                ],
-                cwd=config.oura_root,
-                env=oura_env,
-                timeout=60,
-                stdout_path=run_dir / "oura-cache.stdout.log",
-                stderr_path=run_dir / "oura-cache.stderr.log",
-            )
-
-    recovery_path = config.oura_root / "reports" / "recovery.json"
-    if not recovery_path.is_file():
-        return unavailable_recovery(now)
-    try:
-        raw = read_json(recovery_path, max_bytes=512 * 1024)
-    except ConfigError:
-        return unavailable_recovery(now)
-    return sanitize_recovery(raw, now)
 
 # The fixed wording around the two JSON blocks. Extracted so the scaffold can be
 # measured with the exact bytes the final prompt will carry, rather than
@@ -1001,7 +892,6 @@ def build_budgeted_input_bundle(
     *,
     facts: SnapshotFacts,
     memory_body: Any,
-    recovery: dict[str, Any],
     today: str,
     now: dt.datetime,
     run_id: str,
@@ -1030,7 +920,6 @@ def build_budgeted_input_bundle(
         return build_model_input_bundle(
             facts=facts,
             memory_body=memory_body,
-            recovery=recovery,
             today=today,
             max_input_bytes=allowance,
         )
@@ -1052,7 +941,6 @@ def build_model_prompt(
     prompt_hash: str,
     snapshot_body: Any,
     memory_body: Any,
-    recovery: dict[str, Any],
     input_bundle: ModelInputBundle | None = None,
     max_prompt_bytes: int = MODEL_PROMPT_MAX_BYTES,
 ) -> str:
@@ -1069,7 +957,6 @@ def build_model_prompt(
         config,
         facts=facts,
         memory_body=memory_body,
-        recovery=recovery,
         today=today,
         now=now,
         run_id=run_id,
@@ -1167,7 +1054,14 @@ def audit_codex_events(events_path: Path, audit_path: Path) -> dict[str, Any]:
                 allowed_code_mode_diagnostic = (
                     event_type == "item.completed"
                     and set(event) == {"type", "item"}
-                    and set(item) == {"id", "type", "message"}
+                    # CLI 0.178 labels this same startup diagnostic as a warning.
+                    and (
+                        set(item) == {"id", "type", "message"}
+                        or (
+                            set(item) == {"id", "type", "message", "severity"}
+                            and item["severity"] == "warning"
+                        )
+                    )
                     and isinstance(item.get("id"), str)
                     and bool(item["id"].strip())
                     and item.get("message")
@@ -1437,9 +1331,6 @@ def doctor(config: Config) -> int:
         "evidenceGuideVersion": EVIDENCE_GUIDE_VERSION,
         "schema": config.schema_file.is_file(),
         "credentialFile": config.credential_file.is_file(),
-        "ouraRoot": config.oura_root.is_dir(),
-        "ouraCredentialFile": (config.oura_root / ".env").is_file(),
-        "ouraDatabase": (config.oura_root / "data" / "oura_health.sqlite3").is_file(),
     }
     try:
         parse_env_value(config.credential_file, "CLOUD_AUTOMATION_SECRET")
@@ -1475,9 +1366,6 @@ def doctor(config: Config) -> int:
             "evidenceGuide",
             "schema",
             "credentialFile",
-            "ouraRoot",
-            "ouraCredentialFile",
-            "ouraDatabase",
             "cloudCredential",
             "isolatedCodexHome",
             "chatgptLogin",
@@ -1530,25 +1418,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
         cloud = CloudClient(config, secret, logger)
         prompt_hash = prompt_fingerprint(config)
         run_dir = config.state_dir / "runs" / today / run_id
-        recovery: dict[str, Any] | None = None
-        current_recovery_fingerprint: str | None = None
-
-        def refresh_recovery(current_facts: SnapshotFacts) -> dict[str, Any]:
-            run_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
-            update_status(
-                config,
-                date=today,
-                runId=run_id,
-                stage="refreshing_oura",
-                outcome="running",
-                message="Refreshing Oura recovery data",
-                snapshotUpdatedAt=current_facts.updated_at,
-                log=str(log_path),
-            )
-            refreshed = run_oura(config, run_dir, now, logger)
-            atomic_write_json(run_dir / "recovery-sanitized.json", refreshed)
-            return refreshed
-
         # A failed late-day upload remains retryable after midnight. The
         # server-side CAS prevents an old artifact from overwriting any newer
         # phone snapshot or memory state.
@@ -1590,41 +1459,18 @@ def run(config: Config, args: argparse.Namespace) -> int:
                 reasoning_effort=config.codex_effort,
             )
             if same_snapshot and current_contract:
-                recovery = refresh_recovery(facts)
-                current_recovery_fingerprint = trusted_recovery_fingerprint(
-                    recovery
+                update_status(
+                    config,
+                    date=today,
+                    runId=run_id,
+                    stage="complete",
+                    outcome="exists",
+                    message="The same-day briefing matches the latest cloud snapshot",
+                    snapshotUpdatedAt=facts.updated_at,
+                    log=str(log_path),
                 )
-                if briefing_matches_current_contract(
-                    existing,
-                    prompt_hash=prompt_hash,
-                    model=config.codex_model,
-                    reasoning_effort=config.codex_effort,
-                    recovery_fingerprint=current_recovery_fingerprint,
-                ):
-                    recovery_diagnostics = recovery_status_diagnostics(recovery)
-                    update_status(
-                        config,
-                        date=today,
-                        runId=run_id,
-                        stage="complete",
-                        outcome="exists",
-                        message=(
-                            "The same-day briefing matches the latest cloud "
-                            "snapshot and sanitized recovery"
-                        ),
-                        snapshotUpdatedAt=facts.updated_at,
-                        log=str(log_path),
-                        **recovery_diagnostics,
-                    )
-                    logger.info(
-                        "The same-day briefing matches the latest cloud snapshot "
-                        "and sanitized recovery; exiting"
-                    )
-                    return EXIT_OK
-                logger.info(
-                    "Sanitized recovery changed after the same-day briefing; "
-                    "regenerating"
-                )
+                logger.info("The same-day briefing matches the latest cloud snapshot")
+                return EXIT_OK
             elif same_snapshot:
                 logger.info(
                     "The same-day briefing uses an obsolete runner, prompt, packet, "
@@ -1645,35 +1491,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
             )
             facts = validate_snapshot(snapshot_body, now.date())
         logger.info("Cloud snapshot is usable; source date %s", facts.updated_date)
-
-        # Current-day artifacts are reusable only after recovery is refreshed.
-        # Keep prior-day retry ordering above intact, but never let a pending
-        # current-day spool bypass the Oura grace gate or recovery fingerprint.
-        if recovery is None:
-            recovery = refresh_recovery(facts)
-        if current_recovery_fingerprint is None:
-            current_recovery_fingerprint = trusted_recovery_fingerprint(recovery)
-        recovery_status = recovery.get("status")
-        recovery_diagnostics = recovery_status_diagnostics(recovery)
-        if should_wait_for_oura(
-            recovery_status,
-            now,
-            config.oura_grace_hour,
-            force=args.force,
-        ):
-            update_status(
-                config,
-                date=today,
-                runId=run_id,
-                stage="waiting_for_oura",
-                outcome="waiting",
-                message=f"Oura is {recovery_status}; waiting for a catch-up run before {config.oura_grace_hour:02d}:00",
-                snapshotUpdatedAt=facts.updated_at,
-                log=str(log_path),
-                **recovery_diagnostics,
-            )
-            logger.info("Oura is not fresh; waiting for the catch-up window")
-            return EXIT_OK
 
         _, memory_body = cloud.request("GET", "/api/cloud/memory", expected={200})
         memory_object = require_object(memory_body, "cloud memory response")
@@ -1701,22 +1518,11 @@ def run(config: Config, args: argparse.Namespace) -> int:
                     prompt_hash=prompt_hash,
                     model=config.codex_model,
                     reasoning_effort=config.codex_effort,
-                    recovery_fingerprint=current_recovery_fingerprint,
                 )
             except ConfigError:
                 quarantine_spool(spool_path, run_id=run_id, reason="obsolete")
                 logger.warning("Discarded an obsolete pending upload")
             else:
-                spool_recovery_diagnostics = {
-                    key: spool["manifest"].get(key)
-                    for key in (
-                        "recoveryStatus",
-                        "recoveryFreshnessPolicy",
-                        "recoveryEvaluationDate",
-                        "recoveryReadinessDay",
-                        "recoverySleepDay",
-                    )
-                }
                 if args.dry_run:
                     update_status(
                         config,
@@ -1727,7 +1533,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
                         message="A validated pending result is ready to publish",
                         snapshotUpdatedAt=facts.updated_at,
                         log=str(log_path),
-                        **spool_recovery_diagnostics,
                     )
                     return EXIT_OK
                 update_status(
@@ -1739,7 +1544,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
                     message="Retrying a previously validated upload",
                     snapshotUpdatedAt=facts.updated_at,
                     log=str(log_path),
-                    **spool_recovery_diagnostics,
                 )
                 try:
                     publish_spool(cloud, spool, logger=logger)
@@ -1781,7 +1585,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
                         model=spool["manifest"].get("model"),
                         reasoningEffort=spool["manifest"].get("reasoningEffort"),
                         log=str(log_path),
-                        **spool_recovery_diagnostics,
                     )
                     logger.info("Published and verified a pending result")
                     return EXIT_OK
@@ -1795,7 +1598,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
             config,
             facts=facts,
             memory_body=memory_body,
-            recovery=recovery,
             today=today,
             now=now,
             run_id=run_id,
@@ -1810,7 +1612,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
             prompt_hash=prompt_hash,
             snapshot_body=snapshot_body,
             memory_body=memory_body,
-            recovery=recovery,
             input_bundle=input_bundle,
         )
         packet_telemetry = model_prompt_telemetry(prompt, input_bundle)
@@ -1825,14 +1626,13 @@ def run(config: Config, args: argparse.Namespace) -> int:
             model=config.codex_model,
             reasoningEffort=config.codex_effort,
             log=str(log_path),
-            **recovery_diagnostics,
         )
+        run_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
         raw_output, codex_version = invoke_codex(config, codex, run_dir, prompt)
         validated = validate_model_output(
             raw_output,
             facts=facts,
             memory_body=memory_body,
-            recovery=recovery,
             today=today,
             run_id=run_id,
             prompt_hash=prompt_hash,
@@ -1866,7 +1666,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
             reasoningEffort=config.codex_effort,
             deferredMemoryItemIds=deferred_memory_item_ids,
             log=str(log_path),
-            **recovery_diagnostics,
         )
 
         if args.dry_run:
@@ -1886,7 +1685,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
             model=config.codex_model,
             reasoningEffort=config.codex_effort,
             log=str(log_path),
-            **recovery_diagnostics,
         )
         try:
             publish_spool(cloud, validated, logger=logger)
@@ -1903,7 +1701,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
                 model=config.codex_model,
                 reasoningEffort=config.codex_effort,
                 log=str(log_path),
-                **recovery_diagnostics,
             )
             return EXIT_TRANSIENT
         spool_path.unlink()
@@ -1920,7 +1717,6 @@ def run(config: Config, args: argparse.Namespace) -> int:
             newMemoryItemCount=len(validated["manifest"]["newMemoryItemIds"]),
             deferredMemoryItemIds=deferred_memory_item_ids,
             log=str(log_path),
-            **recovery_diagnostics,
         )
         logger.info("Daily briefing and memory were published and verified")
         return EXIT_OK

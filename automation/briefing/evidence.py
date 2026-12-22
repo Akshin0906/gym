@@ -86,7 +86,6 @@ from .measurement import (
     target_range_comparability,
     top_estimated_one_rep_max,
 )
-from .recovery import model_recovery_context
 from .memory import (
     candidate_prompt_source_projection,
     defer_memory_candidate,
@@ -1963,38 +1962,6 @@ def build_session_safety_events(episodes: list[dict[str, Any]]) -> list[dict[str
         )
     return result
 
-def build_recovery_lane(recovery: dict[str, Any]) -> dict[str, Any]:
-    exposed = model_recovery_context(recovery)
-    status = exposed.get("status")
-    lane = {
-        "sourceStoryId": evidence_id(
-            "story", "recovery", exposed.get("evaluationDate")
-        ),
-        "sourceIds": ["oura:daily-readiness", "oura:daily-sleep"],
-        "observedAt": exposed.get("generatedAt"),
-        "status": status,
-        "freshnessPolicy": exposed.get("freshnessPolicy"),
-        "evaluationDate": exposed.get("evaluationDate"),
-        "latestReadiness": exposed.get("latestReadiness"),
-        "latestSleep": exposed.get("latestSleep"),
-        "missingness": (
-            "available"
-            if status == "fresh"
-            else "redacted_stale"
-            if status == "stale"
-            else "unavailable"
-        ),
-    }
-    if status == "fresh":
-        lane["evidenceId"] = evidence_id(
-            "recovery",
-            exposed.get("evaluationDate"),
-            status,
-            exposed.get("freshnessPolicy"),
-        )
-        lane["domain"] = "wearable_recovery"
-    return lane
-
 def collect_evidence_ids(value: Any) -> frozenset[str]:
     found: set[str] = set()
 
@@ -2990,7 +2957,6 @@ def build_model_input_bundle(
     *,
     facts: SnapshotFacts,
     memory_body: Any,
-    recovery: dict[str, Any],
     today: str,
     max_input_bytes: int = MODEL_INPUT_PACKET_MAX_BYTES,
 ) -> ModelInputBundle:
@@ -3054,7 +3020,6 @@ def build_model_input_bundle(
         "today": today,
         "currentProgrammedSession": current_plan,
         "safetyAndUserContext": user_context,
-        "freshRecoveryLane": build_recovery_lane(recovery),
         "recentSessionEpisodes": recent_episodes,
         "comparableMovementExposures": comparable,
         "olderPeriodicSummaries": older_summaries,
@@ -3315,8 +3280,8 @@ def build_model_input_bundle(
                             deferral_reasons[item_id] = "input_budget"
                 else:
                     raise ConfigError(
-                        "Mandatory safety, current-plan, compact recent-session, and "
-                        f"recovery data require {total_bytes} bytes, exceeding the "
+                        "Mandatory safety, current-plan, and compact recent-session "
+                        f"data require {total_bytes} bytes, exceeding the "
                         f"{max_input_bytes}-byte model input budget"
                     )
         inputs, allowed, total_bytes = refresh_inputs()
@@ -3400,10 +3365,6 @@ def build_model_input_bundle(
             )
             if isinstance(source_work_id, str):
                 external_work_ids.add(source_work_id)
-    recovery_id = briefing_packet["freshRecoveryLane"].get("evidenceId")
-    recovery_ids = (
-        frozenset({recovery_id}) if isinstance(recovery_id, str) else frozenset()
-    )
     mode_contract = build_mode_evidence_contract(
         briefing_packet, recent_episodes_by_session
     )
@@ -3416,7 +3377,6 @@ def build_model_input_bundle(
         allowed_evidence_ids=allowed,
         safety_evidence_ids=frozenset(safety_ids),
         external_work_evidence_ids=frozenset(external_work_ids),
-        recovery_evidence_ids=recovery_ids,
         memory_candidate_plan=selected_plan,
         rest_evidence_ids=mode_contract["restEvidenceIds"],
         light_adverse_evidence_ids=mode_contract["lightAdverseEvidenceIds"],

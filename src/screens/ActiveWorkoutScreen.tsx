@@ -32,10 +32,7 @@ import type {
 } from '../db/types'
 import { syncPendingLocalChanges } from '../lib/cloud'
 import { shouldCompleteExerciseAfterRest } from '../lib/workoutFlow'
-import {
-  countWorkingSets,
-  resolveSnapshotLoadConvention,
-} from '../lib/measurement'
+import { countWorkingSets } from '../lib/measurement'
 import { summarizeTonnage } from '../lib/analytics'
 import { useUnsavedChangesWarning } from '../lib/useUnsavedChangesWarning'
 import { useActiveWorkout } from '../store/activeWorkout'
@@ -386,7 +383,8 @@ export function ActiveWorkoutScreen() {
           existingSets={existing}
           previousSets={prev}
           defaultRestSeconds={ex.defaultRestSeconds}
-          loadConvention={resolveSnapshotLoadConvention(snap)}
+          exercise={ex}
+          snapshot={snap}
           onChange={() => void refreshSets(session.id)}
           onDraftChange={reportSetDraft}
           onStartRest={(secs) => {

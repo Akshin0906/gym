@@ -1,11 +1,11 @@
 """Modules behind the daily briefing supervisor.
 
 This package holds the parts of the supervisor that are pure data handling:
-constants, primitive coercions, text and measurement helpers, recovery
-sanitisation, the cloud client, evidence packet construction, memory candidate
+constants, primitive coercions, text and measurement helpers, the cloud
+client, evidence packet construction, memory candidate
 derivation, model-output validation, and spool publishing.
 
-Process control, credential loading, Oura synchronisation, Codex invocation, and
+Process control, credential loading, Codex invocation, and
 the run/doctor entry points deliberately stay in daily_briefing_runner.py, which
 re-exports every public name here so its module surface is unchanged.
 

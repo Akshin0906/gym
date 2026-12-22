@@ -142,9 +142,11 @@ describe('cloud snapshot version CAS', () => {
   const mockedClearBackoff = vi.mocked(clearAutoSyncBackoff)
   const mockedIsBackedOff = vi.mocked(isAutoSyncBackedOff)
   const mockedReadSyncFence = vi.mocked(readSyncFence)
+  let acknowledgedVersion: number | null
   let storage: TestStorage
 
   beforeEach(() => {
+    acknowledgedVersion = 7
     storage = new TestStorage()
     storage.setItem(AUTH_PAIRED_KEY, '1')
     vi.stubGlobal('localStorage', storage)
@@ -160,6 +162,7 @@ describe('cloud snapshot version CAS', () => {
       return {
         payload,
         capturedRevision: revisionFromPayload(payload),
+        baseUpdatedAt: acknowledgedVersion,
         fence: { datasetEpoch: 0, authEpoch: 0 },
       }
     })
@@ -218,71 +221,29 @@ describe('cloud snapshot version CAS', () => {
     vi.unstubAllGlobals()
   })
 
-  it('gets a fresh base and rebuilds the payload after a version conflict', async () => {
+  it('keeps a concurrent new cloud history across a Coach publish retry', async () => {
+    acknowledgedVersion = null
     const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
-    mockedBuildExportPayload
-      .mockResolvedValueOnce(payload(1))
-      .mockResolvedValueOnce(payload(2))
+    mockedBuildExportPayload.mockResolvedValue(payload(1))
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ error: 'snapshot_not_found' }, 404))
-      .mockResolvedValueOnce(
-        jsonResponse({ error: 'snapshot_version_changed' }, 409),
-      )
-      .mockResolvedValueOnce(jsonResponse({ snapshot: { updatedAt: 7 } }))
-      .mockResolvedValueOnce(jsonResponse({ snapshot: { updatedAt: 8 } }))
+      .mockResolvedValueOnce(jsonResponse({ error: 'snapshot_version_changed' }, 409))
+      .mockResolvedValueOnce(jsonResponse({ snapshot: { updatedAt: 7, payload: payload(2, 20) } }))
 
-    await expect(uploadCloudSnapshot('chat_action_applied')).resolves.toEqual({
-      updatedAt: 8,
-    })
-
-    expect(mockedBuildExportPayload).toHaveBeenCalledTimes(2)
-    expect(fetchMock).toHaveBeenCalledTimes(4)
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      '/api/cloud/snapshot',
-      '/api/cloud/snapshot',
-      '/api/cloud/snapshot',
-      '/api/cloud/snapshot',
-    ])
-    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
-      credentials: 'include',
-      cache: 'no-store',
-    })
-    expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({
-      credentials: 'include',
-      cache: 'no-store',
-    })
-    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
-      method: 'PUT',
-      body: JSON.stringify(payload(1)),
-    })
-    expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({
-      method: 'PUT',
-      body: JSON.stringify(payload(2)),
-    })
-    expect(requestHeaders(fetchMock, 1).get('X-Snapshot-Base-Updated-At')).toBe(
-      'none',
-    )
-    expect(requestHeaders(fetchMock, 3).get('X-Snapshot-Base-Updated-At')).toBe(
-      '7',
-    )
-    expect(requestHeaders(fetchMock, 3).get('X-Coach-Protocol')).toBe(
-      'proposal-reservation-v1',
-    )
-    expect(requestHeaders(fetchMock, 3).get('X-Snapshot-Trigger')).toBe(
-      'chat_action_applied',
-    )
-    expect(getCloudSyncStatus()).toMatchObject({
-      lastSnapshotUpdatedAt: 8,
-      lastSnapshotTrigger: 'chat_action_applied',
-      lastSnapshotError: null,
-    })
+    await expect(uploadCloudSnapshot('chat_action_applied')).rejects.toThrow('cloud copy changed')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(requestHeaders(fetchMock, 1).get('X-Snapshot-Base-Updated-At')).toBe('none')
+    expect(requestHeaders(fetchMock, 1).get('X-Coach-Protocol')).toBe('proposal-reservation-v1')
+    expect(requestHeaders(fetchMock, 1).get('X-Snapshot-Trigger')).toBe('chat_action_applied')
+    expect(getCloudSyncStatus().lastSnapshotError).toContain('Restore from cloud')
   })
 
   it.each([
     ['malformed conflict response', 409, 'not-json'],
     ['unrelated server failure', 500, JSON.stringify({ error: 'internal_error' })],
   ])('does not retry a %s', async (_, status, body) => {
+    acknowledgedVersion = 3
     const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
     mockedBuildExportPayload.mockResolvedValue(payload(1))
@@ -314,6 +275,7 @@ describe('cloud snapshot version CAS', () => {
   })
 
   it('bounds repeated version conflicts and rebuilds on every attempt', async () => {
+    acknowledgedVersion = 1
     const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
     mockedBuildExportPayload
@@ -325,11 +287,11 @@ describe('cloud snapshot version CAS', () => {
       .mockResolvedValueOnce(
         jsonResponse({ error: 'snapshot_version_changed' }, 409),
       )
-      .mockResolvedValueOnce(jsonResponse({ snapshot: { updatedAt: 2 } }))
+      .mockResolvedValueOnce(jsonResponse({ snapshot: { updatedAt: 1 } }))
       .mockResolvedValueOnce(
         jsonResponse({ error: 'snapshot_version_changed' }, 409),
       )
-      .mockResolvedValueOnce(jsonResponse({ snapshot: { updatedAt: 3 } }))
+      .mockResolvedValueOnce(jsonResponse({ snapshot: { updatedAt: 1 } }))
       .mockResolvedValueOnce(
         jsonResponse({ error: 'snapshot_version_changed' }, 409),
       )
@@ -413,7 +375,8 @@ describe('cloud snapshot version CAS', () => {
     expect(mockedBuildExportPayload).toHaveBeenCalledTimes(2)
   })
 
-  it('recovers a newer local workout completed by an older app build', async () => {
+  it('protects remote history even when an older app has a later local workout', async () => {
+    acknowledgedVersion = null
     const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
     mockedBuildExportPayload.mockResolvedValue(payload(1, 200))
@@ -432,11 +395,11 @@ describe('cloud snapshot version CAS', () => {
       .mockResolvedValueOnce(jsonResponse({ snapshot: { updatedAt: 7 } }))
       .mockResolvedValueOnce(jsonResponse({ snapshot: { updatedAt: 8 } }))
 
-    await expect(recoverCloudSnapshot()).resolves.toBe(true)
+    await expect(recoverCloudSnapshot()).rejects.toThrow('cloud copy changed')
 
     expect(mockedBuildExportPayload).toHaveBeenCalledTimes(2)
-    expect(fetchMock).toHaveBeenCalledTimes(3)
-    expect(hasPendingCloudSnapshotSync()).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(hasPendingCloudSnapshotSync()).toBe(true)
   })
 
   it('does not overwrite a cloud mirror with a newer completed workout', async () => {
@@ -494,6 +457,8 @@ describe('cloud snapshot version CAS', () => {
 
     firstPut.resolve(jsonResponse({ snapshot: { updatedAt: 8 } }))
     await expect(first).resolves.toEqual({ updatedAt: 8 })
+    // The first upload acknowledged this version on this same device.
+    acknowledgedVersion = 8
     expect(hasPendingCloudSnapshotSync()).toBe(true)
 
     secondPut.resolve(

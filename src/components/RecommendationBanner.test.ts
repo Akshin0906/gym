@@ -6,7 +6,6 @@ import {
   BriefingSections,
   briefingDateLabel,
 } from './RecommendationBanner'
-import { recoveryStatusLabel } from '../lib/briefingFreshness'
 
 const sections: DailyBriefingSections = {
   todaysCall: 'Run Upper as written and let the first set confirm the load.',
@@ -14,9 +13,6 @@ const sections: DailyBriefingSections = {
     'The July 30 session was rated 4/5 planned and 5/5 feel.',
     'The last comparable top set held reps and effort.',
   ],
-  recoveryStatus: 'fresh',
-  ouraRecovery:
-    'Oura estimate: 7.2 h sleep and readiness score 80; use as context, not a diagnosis.',
   trainingTrend: 'Comparable upper-body work is stable across two sessions.',
   watchOuts: ['Hold load if the first set misses the target range.'],
 }
@@ -32,33 +28,32 @@ describe('RecommendationBanner presentation', () => {
 
     expect(html).toContain('Today&#x27;s plan')
     expect(html).toContain('Why this call')
-    expect(html).toContain('Data context')
-    expect(html).toContain('Recovery')
-    expect(html).toContain('Training')
+    expect(html).toContain('Training trend')
+    expect(html).toContain(sections.trainingTrend)
+    expect(html).not.toContain('Recovery')
     expect(html).toContain('Watch')
     expect(html).toContain('workout data through Aug 1')
     expect(html).not.toContain('>Signals<')
     expect(html).not.toContain('>Guardrails<')
   })
 
-  it('does not render an empty data-context container for legacy briefings', () => {
+  it('ignores retired fields when rendering a cached briefing without a training trend', () => {
+    const legacy = {
+      ...sections,
+      trainingTrend: '',
+      ouraRecovery: 'Historical sleep score',
+      recoveryStatus: 'fresh',
+    }
     const html = renderToStaticMarkup(
       createElement(BriefingSections, {
-        sections: { ...sections, ouraRecovery: '', trainingTrend: '' },
+        sections: legacy,
         dateLabel: 'Aug 5 briefing',
       }),
     )
 
-    expect(html).not.toContain('Data context')
-  })
-
-  it('names Oura explicitly so recovery is never read as training freshness', () => {
-    // The label always says "Oura" — fresh recovery data must not be mistaken
-    // for a fresh training snapshot, which has its own separate line.
-    expect(recoveryStatusLabel('fresh')).toBe('Oura fresh')
-    expect(recoveryStatusLabel('stale')).toBe('Oura stale')
-    expect(recoveryStatusLabel('unavailable')).toBe('No Oura')
-    expect(recoveryStatusLabel(undefined)).toBeNull()
+    expect(html).not.toContain('Training trend')
+    expect(html).not.toContain('Historical sleep score')
+    expect(html).not.toContain('Recovery')
   })
 
   it('uses the completed-workout date instead of the snapshot upload date', () => {

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from './schema'
 import { SEED_EXERCISES, seedExerciseRows, seedIfEmpty } from './seed'
 import {
@@ -26,7 +26,15 @@ import {
   startSession,
 } from './repositories/sessions'
 import { loadWorkoutSummary } from './repositories/workoutSummary'
-import { getLocalSyncState } from './repositories/syncState'
+import { advanceAuthEpoch, getLocalSyncState } from './repositories/syncState'
+import { createProgram } from './repositories/programs'
+import {
+  assertCoachSnapshotBase,
+  prepareCloudSnapshotRestore,
+  recoverCloudSnapshot,
+  restoreCloudSnapshot,
+  syncCloudSnapshotNow,
+} from '../lib/cloud'
 import { normalizedExerciseName } from '../lib/exerciseName'
 import { summarizeTonnage } from '../lib/analytics'
 import type {
@@ -849,11 +857,11 @@ describe('stockLoadLabelChanges with dumbbell counts', () => {
 })
 
 // A database exactly as version 8 left it.
-async function createVersion8Database(populate: (legacy: Dexie) => Promise<void>) {
+async function createLegacyDatabase(populate: (legacy: Dexie) => Promise<void>, version = 8) {
   db.close()
   await Dexie.delete('workoutTracker')
   const legacy = new Dexie('workoutTracker')
-  legacy.version(8).stores({
+  legacy.version(version).stores({
     exercises: 'id, name, &normalizedName, primaryMuscle, isCustom',
     programs: 'id, isActive, archivedAt',
     sessionTemplates: 'id, programId, [programId+order]',
@@ -891,7 +899,78 @@ const SYNCED_STATE: LocalSyncState = {
   nextAutoAttemptAt: null,
 }
 
-describe('version 8 to 9 upgrade', () => {
+describe('version 8 and 9 to 10 upgrade', () => {
+  it.each([8, 9])('preserves a newer phone history through a v%i upgrade, later edits, retries and re-pairing', async (version) => {
+    const curl = stock('curl', 'Dumbbell Curl', version === 9
+      ? { measurement: { loadConvention: 'per_dumbbell' } }
+      : {})
+    await createLegacyDatabase(async (legacy) => {
+      await legacy.table('exercises').add(curl)
+      await legacy.table('workoutSessions').add(legacySession('shared', []))
+      await legacy.table('syncState').put(SYNCED_STATE)
+    }, version)
+    await db.open()
+    const phone = await buildExportPayload()
+    phone.data.exercises = [curl]
+    phone.data.workoutSessions.push(legacySession('phone-only', []))
+    const storage = new Map([['workout-tracker:cloudAuthPaired', '1']])
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    })
+    vi.stubGlobal('window', new EventTarget())
+    let remote = { updatedAt: 941, payload: phone }
+    const puts: string[] = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit = {}) => {
+      if (init.method === 'PUT') {
+        const headers = new Headers(init.headers)
+        puts.push(headers.get('X-Snapshot-Base-Updated-At') ?? '')
+        expect(headers.get('X-Workout-Snapshot-Protocol')).toBe('2')
+        remote = { updatedAt: 950, payload: JSON.parse(String(init.body)) }
+      }
+      return Response.json({ snapshot: remote })
+    })
+    try {
+      await expect(recoverCloudSnapshot()).rejects.toThrow('cloud copy changed')
+      await createProgram('Device-only edit')
+      await expect(syncCloudSnapshotNow()).rejects.toThrow('cloud copy changed')
+      await advanceAuthEpoch()
+      await expect(recoverCloudSnapshot()).rejects.toThrow('cloud copy changed')
+      await expect(assertCoachSnapshotBase()).rejects.toThrow('cloud copy changed')
+      expect((await getLocalSyncState()).lastSyncedCloudUpdatedAt).toBe(940)
+      expect((await buildExportPayload()).data.programs[0]?.name).toBe('Device-only edit')
+      expect(remote.payload.data.workoutSessions.map((row) => row.id)).toContain('phone-only')
+      expect(puts).toEqual([])
+
+      await restoreCloudSnapshot(await prepareCloudSnapshotRestore())
+      expect(await db.workoutSessions.get('phone-only')).toBeDefined()
+      expect(await db.programs.count()).toBe(0)
+      // The restored old-format mirror itself now needs its count backfill.
+      expect((await db.exercises.get('curl'))?.measurement?.dumbbellCount).toBe(2)
+      await expect(syncCloudSnapshotNow()).resolves.toBe('uploaded')
+      expect(puts).toEqual(['941'])
+      expect(remote.payload.data.workoutSessions.map((row) => row.id)).toContain('phone-only')
+      expect(remote.payload.data.exercises[0]?.measurement?.dumbbellCount).toBe(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('backfills counts on a database already upgraded by the unit-only version 9', async () => {
+    await createLegacyDatabase(async (legacy) => {
+      await legacy.table('exercises').add(stock('curl', 'Dumbbell Curl', { measurement: { loadConvention: 'per_dumbbell' } }))
+      await legacy.table('workoutSessions').add(legacySession('s', [{ exerciseId: 'curl', loadConvention: 'per_dumbbell' }]))
+      await legacy.table('loggedSets').add(legacySet('set', 's', 'curl', { loadConvention: 'per_dumbbell' }))
+      await legacy.table('syncState').put(SYNCED_STATE)
+    }, 9)
+    await db.open()
+    expect((await db.exercises.get('curl'))?.measurement?.dumbbellCount).toBe(2)
+    expect((await db.workoutSessions.get('s'))?.exerciseSnapshot[0].dumbbellCount).toBe(2)
+    expect((await db.loggedSets.get('set'))?.dumbbellCount).toBe(2)
+    expect((await getLocalSyncState()).lastSyncedCloudUpdatedAt).toBe(940)
+  })
+
   it('labels untouched stock rows, relabels unknown history, and leaves the rest', async () => {
     const exercises = [
       stock('bench', 'Barbell Bench Press'),
@@ -938,7 +1017,7 @@ describe('version 8 to 9 upgrade', () => {
       legacySet('k', 's-legacy', 'renamed'),
       legacySet('l', 's-legacy', 'custom'),
     ]
-    await createVersion8Database(async (legacy) => {
+    await createLegacyDatabase(async (legacy) => {
       await legacy.table('exercises').bulkAdd(exercises)
       await legacy
         .table('workoutSessions')
@@ -948,7 +1027,7 @@ describe('version 8 to 9 upgrade', () => {
     })
 
     await db.open()
-    expect(db.verno).toBe(9)
+    expect(db.verno).toBe(10)
 
     const exerciseById = new Map(
       (await db.exercises.toArray()).map((row) => [row.id, row]),
@@ -1073,7 +1152,7 @@ describe('version 8 to 9 upgrade', () => {
         loadConvention: 'total',
       }),
     ]
-    await createVersion8Database(async (legacy) => {
+    await createLegacyDatabase(async (legacy) => {
       await legacy.table('exercises').bulkAdd(exercises)
       await legacy.table('workoutSessions').bulkAdd([legacyRun, olderRun])
       await legacy.table('loggedSets').bulkAdd(sets)
@@ -1081,7 +1160,7 @@ describe('version 8 to 9 upgrade', () => {
     })
 
     await db.open()
-    expect(db.verno).toBe(9)
+    expect(db.verno).toBe(10)
 
     const exerciseById = new Map(
       (await db.exercises.toArray()).map((row) => [row.id, row]),
@@ -1163,7 +1242,7 @@ describe('version 8 to 9 upgrade', () => {
       { exerciseId: 'hammer', loadConvention: 'per_dumbbell' },
     ])
     const set = legacySet('a', 's', 'hammer', { loadConvention: 'per_dumbbell' })
-    await createVersion8Database(async (legacy) => {
+    await createLegacyDatabase(async (legacy) => {
       await legacy.table('exercises').bulkAdd(exercises)
       await legacy.table('workoutSessions').add(session)
       await legacy.table('loggedSets').add(set)
@@ -1182,7 +1261,7 @@ describe('version 8 to 9 upgrade', () => {
       localRevision: 7,
       pendingSince: 800,
     }
-    await createVersion8Database(async (legacy) => {
+    await createLegacyDatabase(async (legacy) => {
       await legacy.table('exercises').add(stock('bench', 'Barbell Bench Press'))
       await legacy.table('syncState').put(pending)
     })
@@ -1206,7 +1285,7 @@ describe('version 8 to 9 upgrade', () => {
       authEpoch: 4,
     }
     for (const row of [undefined, cleanAfterPairing]) {
-      await createVersion8Database(async (legacy) => {
+      await createLegacyDatabase(async (legacy) => {
         await legacy.table('exercises').add(stock('bench', 'Barbell Bench Press'))
         if (row) await legacy.table('syncState').put(row)
       })
@@ -1228,14 +1307,14 @@ describe('version 8 to 9 upgrade', () => {
     ]
     const session = legacySession('s', [{ exerciseId: 'bench' }])
     const set = legacySet('a', 's', 'custom')
-    await createVersion8Database(async (legacy) => {
+    await createLegacyDatabase(async (legacy) => {
       await legacy.table('exercises').bulkAdd(exercises)
       await legacy.table('workoutSessions').add(session)
       await legacy.table('loggedSets').add(set)
       await legacy.table('syncState').put(SYNCED_STATE)
     })
     await db.open()
-    expect(db.verno).toBe(9)
+    expect(db.verno).toBe(10)
     expect(await db.exercises.toArray()).toEqual(
       expect.arrayContaining(exercises),
     )
@@ -1245,7 +1324,7 @@ describe('version 8 to 9 upgrade', () => {
   })
 
   it('does not create a sync record on an empty database', async () => {
-    await createVersion8Database(async () => {})
+    await createLegacyDatabase(async () => {})
     await db.open()
     expect(await db.syncState.count()).toBe(0)
   })
@@ -1385,7 +1464,7 @@ describe('backup import and cloud restore', () => {
 describe('after the upgrade', () => {
   it('compares a new total set with a relabelled old set of the same lift', async () => {
     const bench = stock('bench', 'Barbell Bench Press')
-    await createVersion8Database(async (legacy) => {
+    await createLegacyDatabase(async (legacy) => {
       await legacy.table('exercises').add(bench)
       await legacy
         .table('workoutSessions')

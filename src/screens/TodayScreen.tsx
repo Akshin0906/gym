@@ -1,29 +1,55 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { ArrowRight, MessageCircle, Play, Plus, Sparkles, Zap } from 'lucide-react'
+import { ArrowRight, ChevronDown, MessageCircle, Play, Plus, Zap } from 'lucide-react'
 import { CloudSyncNotice } from '../components/CloudSyncNotice'
 import { ErrorAlert, LoadFailure } from '../components/Feedback'
-import { CoachLink, Header, SettingsLink } from '../components/Header'
+import { Header, SettingsLink } from '../components/Header'
 import { QuickAiNoteCard } from '../components/QuickAiNoteCard'
 import { RecommendationBanner } from '../components/RecommendationBanner'
 import { TodaySkeleton } from '../components/Skeleton'
+import { getExercisesByIds } from '../db/repositories/exercises'
 import {
   getActiveProgram,
   getSessionsForProgram,
+  getTemplateExercises,
 } from '../db/repositories/programs'
 import {
   getLastCompletedSessionForProgram,
   getResumableSession,
+  SessionTemplateUnavailableError,
   startSession,
   UnfinishedWorkoutError,
 } from '../db/repositories/sessions'
 import type {
   Program,
   SessionTemplate,
+  TemplateExercise,
   WorkoutSession,
 } from '../db/types'
 import { useActiveWorkout } from '../store/activeWorkout'
 import { useTimer } from '../store/timer'
+
+interface WorkoutPlan {
+  template: SessionTemplate
+  program: Program
+  rows: (Pick<TemplateExercise, 'id' | 'targetSets' | 'targetRepRange'> & { name: string })[]
+}
+
+async function loadPlan(template: SessionTemplate, program: Program): Promise<WorkoutPlan> {
+  // The compound template/order index already returns the intended order.
+  const exercises = await getTemplateExercises(template.id)
+  const names = await getExercisesByIds(exercises.map((row) => row.exerciseId))
+  return {
+    template,
+    program,
+    rows: exercises.map((row) => ({
+      id: row.id,
+      name: names.get(row.exerciseId)?.name ?? 'Unknown exercise',
+      targetSets: row.targetSets,
+      targetRepRange: row.targetRepRange,
+    })),
+  }
+}
 
 export function TodayScreen() {
   const navigate = useNavigate()
@@ -33,7 +59,7 @@ export function TodayScreen() {
     resumable: WorkoutSession | null
     program: Program | null
     sessions: SessionTemplate[]
-    suggestedIdx: number | null
+    plan: WorkoutPlan | null
   } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -45,26 +71,20 @@ export function TodayScreen() {
       const resumable = (await getResumableSession()) ?? null
       const program = (await getActiveProgram()) ?? null
       let sessions: SessionTemplate[] = []
-      let suggestedIdx: number | null = null
+      let plan: WorkoutPlan | null = null
       if (program) {
         sessions = (await getSessionsForProgram(program.id)).sort(
           (a, b) => a.order - b.order,
         )
-        if (sessions.length > 0) {
+        if (!resumable && sessions.length > 0) {
           const lastCompleted = await getLastCompletedSessionForProgram(
             program.id,
           )
-          if (lastCompleted?.sessionTemplateId) {
-            const idx = sessions.findIndex(
-              (s) => s.id === lastCompleted.sessionTemplateId,
-            )
-            suggestedIdx = idx === -1 ? 0 : (idx + 1) % sessions.length
-          } else {
-            suggestedIdx = 0
-          }
+          const last = sessions.findIndex((s) => s.id === lastCompleted?.sessionTemplateId)
+          plan = await loadPlan(sessions[(last + 1) % sessions.length], program)
         }
       }
-      setState({ resumable, program, sessions, suggestedIdx })
+      setState({ resumable, program, sessions, plan })
     } catch (err) {
       // Without this, a rejected read left the skeleton on screen forever.
       setLoadError(err instanceof Error ? err.message : String(err))
@@ -87,18 +107,16 @@ export function TodayScreen() {
     navigate('/workout')
   }
 
-  function openPreview(template: SessionTemplate) {
-    navigate(`/preview/${template.id}`)
-  }
-
-  async function startFreestyleNow() {
+  async function startWorkout(plan: WorkoutPlan | null) {
     if (busy) return
     setBusy(true)
     setError(null)
+    const template = plan?.template ?? null
+    const program = plan?.program ?? null
     try {
       let id: string
       try {
-        id = await startSession(null, null)
+        id = await startSession(template, program)
       } catch (err) {
         if (!(err instanceof UnfinishedWorkoutError)) throw err
         const confirmed = confirm(
@@ -109,7 +127,7 @@ export function TodayScreen() {
           return
         }
         stopRest()
-        id = await startSession(null, null, { resolveExisting: true })
+        id = await startSession(template, program, { resolveExisting: true })
       }
       setActiveSession(id)
       navigate('/workout')
@@ -118,21 +136,30 @@ export function TodayScreen() {
       // disabled with an unhandled rejection and no feedback.
       setError(err instanceof Error ? err.message : String(err))
       setBusy(false)
+      if (err instanceof SessionTemplateUnavailableError) void load()
     }
   }
 
-  if (state === null) {
-    return (
-      <>
+  const header = (
+    <CloudSyncNotice
+      renderHeader={(deviceStatus) => (
         <Header
           title="Today"
           right={
-            <div className="flex items-center">
-              <CoachLink />
+            <div className="flex items-center gap-1">
+              {deviceStatus}
               <SettingsLink />
             </div>
           }
         />
+      )}
+    />
+  )
+
+  if (state === null) {
+    return (
+      <>
+        {header}
         {loadError ? (
           <LoadFailure
             message={`Could not load today's workout: ${loadError}`}
@@ -147,18 +174,8 @@ export function TodayScreen() {
 
   return (
     <>
-      <Header
-        title="Today"
-        right={
-          <div className="flex items-center">
-            <CoachLink />
-            <SettingsLink />
-          </div>
-        }
-      />
-      <div className="px-4 py-5 space-y-5 max-w-md mx-auto">
-        <CloudSyncNotice />
-
+      {header}
+      <div className="px-3.5 pt-[18px] pb-5 max-w-md mx-auto">
         {/* The workout is the reason this screen exists, so it sits above the
             briefing, Coach, and note cards. On a phone those three used to push
             Resume below the fold. */}
@@ -195,121 +212,170 @@ export function TodayScreen() {
             <button
               type="button"
               onClick={() => void resume()}
+              disabled={busy}
               className="mt-4 w-full py-3 rounded-xl font-bold text-base flex items-center justify-center gap-2"
               style={{ background: 'oklch(0.18 0.04 50)', color: 'oklch(0.95 0.05 65)' }}
             >
               <Play size={18} fill="currentColor" /> Resume
             </button>
           </section>
-        ) : state.program && state.suggestedIdx !== null ? (
-          <section className="card p-5" aria-labelledby="today-primary-heading">
-            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-[var(--color-accent)]">
-              Next up
-            </div>
-            <p className="text-xs text-[var(--color-fg-faint)] mt-0.5">
-              {state.program.name}
-            </p>
-            <h2
-              id="today-primary-heading"
-              className="mt-3 text-3xl font-bold leading-tight"
-            >
-              {state.sessions[state.suggestedIdx].name}
-            </h2>
-            <button
-              type="button"
-              onClick={() =>
-                openPreview(state.sessions[state.suggestedIdx as number])
-              }
-              className="btn-primary w-full mt-5 text-base"
-            >
-              <Play size={18} fill="currentColor" /> View workout
-            </button>
-          </section>
+        ) : state.plan ? (
+          <PlanCard
+            key={state.plan.template.id}
+            plan={state.plan}
+            busy={busy}
+            onStart={() => void startWorkout(state.plan)}
+          />
         ) : (
           <GetStartedCard
             hasEmptyProgram={state.program !== null}
             busy={busy}
             onCreateProgram={() => navigate('/programs')}
-            onStartEmpty={() => void startFreestyleNow()}
+            onStartEmpty={() => void startWorkout(null)}
           />
         )}
 
-        {state.program && state.sessions.length > 1 && (
-          <section className="space-y-2">
-            <h3 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] px-1">
-              Or pick a session
-            </h3>
-            <ul className="space-y-1.5">
-              {state.sessions.map((s, i) => {
-                const isNext = i === state.suggestedIdx
-                return (
-                  <li key={s.id}>
+        {error && <div className="mt-3"><ErrorAlert message={error} /></div>}
+
+        <div className="mt-2.5">
+          {state.sessions.length > 1 && (
+            <details className="group">
+              <summary className="flex min-h-12 items-center gap-3 px-1.5 font-medium cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+                <ChevronDown
+                  size={18}
+                  aria-hidden
+                  className="text-[var(--color-fg-dim)] group-open:rotate-180"
+                />
+                Or pick a session
+              </summary>
+              <ul className="space-y-1.5 mb-2">
+                {state.sessions.map((session) => (
+                  <li key={session.id}>
                     <button
                       type="button"
-                      onClick={() => openPreview(s)}
-                      className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-left ${
-                        isNext
-                          ? 'bg-[var(--color-surface-2)] border border-[var(--color-border)]'
-                          : 'card-tight hover:bg-[var(--color-surface-2)]'
-                      }`}
+                      onClick={() => navigate(`/preview/${session.id}`)}
+                      disabled={busy}
+                      className="card-tight w-full flex items-center justify-between gap-2 px-4 py-3 text-left hover:bg-[var(--color-surface-2)]"
                     >
-                      <span className="font-medium">{s.name}</span>
-                      <ArrowRight
-                        size={16}
-                        className="text-[var(--color-fg-faint)]"
-                      />
+                      <span className="font-medium [overflow-wrap:anywhere]">{session.name}</span>
+                      <ArrowRight size={16} aria-hidden className="shrink-0 text-[var(--color-fg-dim)]" />
                     </button>
                   </li>
-                )
-              })}
-            </ul>
-          </section>
-        )}
-
-        {/* A fresh install has no program and no history, so the empty-workout
-            escape hatch already lives inside GetStartedCard above. Repeating it
-            here would give the same action twice in one screen. */}
-        {(state.resumable !== null || state.program !== null) && (
+                ))}
+              </ul>
+            </details>
+          )}
+          {(state.resumable || state.plan) && (
+            <button
+              type="button"
+              onClick={() => void startWorkout(null)}
+              disabled={busy}
+              className="flex w-full min-h-12 items-center gap-3 rounded-xl px-1.5 text-left font-medium hover:bg-[var(--color-surface-2)]"
+            >
+              <Plus size={18} aria-hidden className="text-[var(--color-fg-dim)]" />
+              Start empty workout
+            </button>
+          )}
+          <RecommendationBanner />
           <button
             type="button"
-            onClick={() => void startFreestyleNow()}
-            disabled={busy}
-            className="btn-ghost w-full justify-center text-sm"
+            onClick={() => navigate('/coach')}
+            className="flex w-full min-h-12 items-center gap-3 rounded-xl px-1.5 text-left font-medium hover:bg-[var(--color-surface-2)]"
           >
-            <Plus size={16} /> Start empty workout
+            <MessageCircle size={18} aria-hidden className="text-[var(--color-fg-dim)]" />
+            Ask Coach
           </button>
-        )}
-        {error && <ErrorAlert message={error} />}
-
-        <RecommendationBanner />
-        <button
-          type="button"
-          onClick={() => navigate('/coach')}
-          className="card w-full p-4 flex items-center gap-3 text-left transition-colors hover:bg-[var(--color-surface-2)]"
-        >
-          <span
-            className="h-11 w-11 rounded-xl grid place-items-center shrink-0"
-            style={{
-              color: 'var(--color-accent)',
-              background: 'oklch(0.72 0.18 50 / 0.12)',
-              border: '1px solid oklch(0.72 0.18 50 / 0.25)',
-            }}
-          >
-            <MessageCircle size={22} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5 font-semibold">
-              Ask Coach <Sparkles size={14} className="text-[var(--color-accent)]" />
-            </span>
-            <span className="block mt-0.5 text-sm text-[var(--color-fg-dim)]">
-              Adjust today, swap an exercise, or build a workout
-            </span>
-          </span>
-          <ArrowRight size={18} className="text-[var(--color-fg-faint)]" />
-        </button>
-        <QuickAiNoteCard />
+          <QuickAiNoteCard />
+        </div>
       </div>
     </>
+  )
+}
+
+const PREVIEW_ROWS = 4
+
+function PlanCard({
+  plan,
+  busy,
+  onStart,
+}: {
+  plan: WorkoutPlan
+  busy: boolean
+  onStart: () => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const { template, program, rows } = plan
+  const sets = rows.reduce((sum, row) => sum + row.targetSets, 0)
+  const visibleRows = expanded ? rows : rows.slice(0, PREVIEW_ROWS)
+
+  return (
+    <section
+      className="rounded-[18px] bg-[var(--color-surface)] border border-[var(--color-border)] px-4 pt-[19px] pb-4"
+      aria-labelledby="today-primary-heading"
+    >
+      <p className="text-[11px] font-bold uppercase tracking-[1.45px] text-[var(--color-accent)]">
+        Next up
+      </p>
+      <h2
+        id="today-primary-heading"
+        className="mt-1 text-[32px] font-bold leading-tight tracking-[-1.25px] [overflow-wrap:anywhere]"
+      >
+        {template.name}
+      </h2>
+      <p className="nums mt-px text-[13px] text-[var(--color-fg-dim)] [overflow-wrap:anywhere]">
+        {program.name} · {rows.length} {rows.length === 1 ? 'exercise' : 'exercises'} ·{' '}
+        {sets} {sets === 1 ? 'set' : 'sets'}
+      </p>
+
+      <div className="mt-4 mb-3.5">
+        {rows.length === 0 ? (
+          <p className="text-sm text-[var(--color-fg-dim)]">
+            No exercises planned yet. You can add them during the workout.
+          </p>
+        ) : (
+          <ol id="today-exercises" className="nums" aria-label="Planned exercises">
+            {visibleRows.map((row, index) => (
+              <li
+                key={row.id}
+                className="flex min-h-[43px] items-center gap-1.5 py-2 border-t border-[var(--color-border)]"
+              >
+                <span aria-hidden className="min-w-5 text-xs text-[var(--color-fg-dim)]">
+                  {String(index + 1).padStart(2, '0')}
+                </span>
+                <span className="flex-1 text-[15px] font-medium tracking-[-0.25px] [overflow-wrap:anywhere]">
+                  {row.name}
+                </span>
+                <span className="max-w-[40%] text-right text-xs text-[var(--color-fg-dim)] [overflow-wrap:anywhere]">
+                  {row.targetRepRange.trim()
+                    ? `${row.targetSets} × ${row.targetRepRange}`
+                    : `${row.targetSets} ${row.targetSets === 1 ? 'set' : 'sets'}`}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+        {rows.length > PREVIEW_ROWS && (
+          <button
+            type="button"
+            onClick={() => setExpanded((value) => !value)}
+            aria-expanded={expanded}
+            aria-controls="today-exercises"
+            className="flex min-h-11 w-full items-center justify-center gap-1 text-sm font-medium text-[var(--color-fg-dim)]"
+          >
+            {expanded ? 'Show less' : `Show all ${rows.length} exercises`}
+            <ChevronDown size={16} aria-hidden className={expanded ? 'rotate-180' : ''} />
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onStart}
+        disabled={busy}
+        className="btn-primary w-full text-base"
+      >
+        <Play size={18} aria-hidden /> {busy ? 'Starting…' : 'Start workout'}
+      </button>
+    </section>
   )
 }
 

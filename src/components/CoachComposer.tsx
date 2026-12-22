@@ -2,6 +2,7 @@ import { ArrowUp, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
 import {
   COACH_MODEL,
+  COACH_REASONING_EFFORT_LABELS,
   COACH_REQUEST_REASONING_EFFORT,
   type CoachRequestReasoningEffort,
 } from '../lib/chatTypes'
@@ -106,7 +107,7 @@ export function CoachComposer({
             }}
           >
             <Sparkles size={13} />
-            High reasoning
+            {COACH_REASONING_EFFORT_LABELS[COACH_REQUEST_REASONING_EFFORT]}
           </span>
           <span className="flex-1 text-[10px] text-[var(--color-fg-faint)]">
             {COACH_MODEL}

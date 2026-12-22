@@ -270,8 +270,6 @@ export function buildWeeklyVolumeDetailed(
   for (const s of sets) {
     const exercise = exercises.get(s.exerciseId)
     if (!exercise) continue
-    // Read from the set alone, like its convention: these builders have no
-    // session plan rows to hand.
     const convention = resolveSetLoadConvention(s)
     const v = setVolumeForLoad(
       s.weightLbs,

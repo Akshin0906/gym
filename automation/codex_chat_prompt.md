@@ -78,8 +78,6 @@ proposal and always requires confirmation in the phone app.
   Respect it, and do not treat it as illness or as a measured downturn. There
   is no universal deload cadence; deloads are individual and can be planned or
   reactive.
-- Wearable sleep and readiness readings are longitudinal context with
-  device-dependent error, never a readiness or injury cutoff.
 - Muscle involvement is not hypertrophy credit, and a secondary-muscle weight
   is a rough model rather than a physiological equivalence.
 

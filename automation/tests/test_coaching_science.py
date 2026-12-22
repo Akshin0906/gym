@@ -220,7 +220,6 @@ class CurrentContextModeTests(ScienceHarness):
         bundle = runner.build_model_input_bundle(
             facts=self.facts,
             memory_body=memory,
-            recovery=self.recovery,
             today="2026-08-01",
         )
         context_id = runner.evidence_id(
@@ -772,6 +771,7 @@ class SharedEvidenceGuideTests(unittest.TestCase):
 
     def test_the_guide_declares_the_version_the_code_expects(self) -> None:
         self.assertIn(runner.EVIDENCE_GUIDE_VERSION, self.guide)
+        self.assertNotIn("wearable", self.guide.lower())
 
     def test_the_daily_prompt_carries_the_guide_verbatim(self) -> None:
         config = runner.Config.from_env()
@@ -788,14 +788,6 @@ class SharedEvidenceGuideTests(unittest.TestCase):
             prompt_hash="abc123",
             snapshot_body=None,
             memory_body={"revision": 0, "state": None, "items": []},
-            recovery={
-                "generatedAt": now.isoformat(),
-                "status": "unavailable",
-                "freshnessPolicy": runner.RECOVERY_FRESHNESS_POLICY,
-                "evaluationDate": "2026-08-01",
-                "latestReadiness": None,
-                "latestSleep": None,
-            },
         )
         self.assertIn(runner.EVIDENCE_GUIDE_HEADING, prompt)
         self.assertIn(self.guide.strip(), prompt)
@@ -862,7 +854,6 @@ class SharedEvidenceGuideTests(unittest.TestCase):
             "37877099",
             "41630124",
             "39205815",
-            "42175611",
             "38910451",
         ):
             with self.subTest(citation=citation):
@@ -871,7 +862,7 @@ class SharedEvidenceGuideTests(unittest.TestCase):
     def test_the_guide_states_its_own_limits(self) -> None:
         for phrase in (
             "not a substitute",
-            "never act as an individual training cutoff",
+            "Missing, skipped, stale, pruned, or non-comparable data",
             "no established universal cadence",
             "modelling convenience",
             "bookkeeping and nothing more",
@@ -919,14 +910,14 @@ class ModelIdentityTests(unittest.TestCase):
             "messages and jobs must both accept the new effort",
         )
 
-    def test_the_app_sends_high_for_new_messages(self) -> None:
+    def test_the_app_sends_xhigh_for_new_messages(self) -> None:
         source = (
             AUTOMATION.parent / "src" / "lib" / "chatTypes.ts"
         ).read_text(encoding="utf-8")
         self.assertIn(
-            "export const COACH_REQUEST_REASONING_EFFORT = 'high' as const", source
+            "export const COACH_REQUEST_REASONING_EFFORT = 'xhigh' as const", source
         )
-        self.assertIn("export const COACH_MODEL = 'gpt-6-astra'", source)
+        self.assertIn("export const COACH_MODEL = 'gpt-6.3-astra'", source)
 
     def test_the_shared_calculation_fixture_still_parses(self) -> None:
         json.loads(

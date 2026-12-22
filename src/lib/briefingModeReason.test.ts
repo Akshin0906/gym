@@ -6,7 +6,6 @@ import { BRIEFING_MODE_REASONS } from '../db/types'
 const BASE = {
   todaysCall: 'Run the session as written.',
   why: ['One reason.'],
-  ouraRecovery: 'Recovery estimates unavailable.',
   trainingTrend: 'Not enough comparable sessions to call a trend.',
   watchOuts: [] as string[],
 }

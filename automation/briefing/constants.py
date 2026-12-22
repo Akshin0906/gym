@@ -11,20 +11,18 @@ import signal
 from zoneinfo import ZoneInfo
 
 
-# 3.10 repairs the prompt-budget arithmetic: the evidence allowance is derived
-# from the measured prompt scaffold rather than assumed. A 3.9 spool is
-# therefore not reusable, and `validate_spool` rejects it on this marker.
-RUNNER_VERSION = "3.10"
+# The training-only packet and spool are incompatible with earlier releases.
+RUNNER_VERSION = "3.11"
 
-PROMPT_VERSION = "2026-09-08-shared-evidence-guide-v1"
+PROMPT_VERSION = "2026-12-14-training-only-v2"
 
-VALIDATOR_COMPATIBILITY_VERSION = "2026-09-08-scoped-safety-and-comparability-v8"
+VALIDATOR_COMPATIBILITY_VERSION = "2026-12-14-training-only-v9"
 
 # The curated, dated, source-linked guidance appended to BOTH runtime prompts.
 # Neither runtime model has browsing or tools, so anything not shipped in that
 # file does not reach them. The version travels in briefing metadata and the
 # chat heartbeat, and the file's bytes are folded into each prompt hash.
-EVIDENCE_GUIDE_VERSION = "2026-09-08-shared-evidence-guide-v1"
+EVIDENCE_GUIDE_VERSION = "2026-12-14-training-only-v2"
 
 EVIDENCE_GUIDE_FILENAME = "evidence_guide.md"
 
@@ -40,20 +38,6 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 
 MODES = {"push", "normal", "light", "deload", "rest"}
 
-RECOVERY_STATUSES = {"fresh", "stale", "unavailable"}
-
-RECOVERY_FRESHNESS_POLICY = "pacific_day_v1"
-
-RECOVERY_FINGERPRINT_VERSION = "sanitized-recovery-v1"
-
-RECOVERY_DIAGNOSTIC_FIELDS = (
-    "recoveryStatus",
-    "recoveryFreshnessPolicy",
-    "recoveryEvaluationDate",
-    "recoveryReadinessDay",
-    "recoverySleepDay",
-)
-
 MEMORY_TYPES = {"workout", "two_week", "four_month"}
 
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
@@ -65,8 +49,6 @@ BRIEFING_HEADLINE_MAX = 80
 BRIEFING_TODAYS_CALL_MAX = 280
 
 BRIEFING_REASON_MAX = 220
-
-BRIEFING_RECOVERY_MAX = 180
 
 BRIEFING_TREND_MAX = 200
 
@@ -93,7 +75,7 @@ MODEL_INPUT_PACKET_MAX_BYTES = 48_000
 
 MODEL_PROMPT_MAX_BYTES = 81_920
 
-BRIEFING_EVIDENCE_PACKET_VERSION = "briefing-evidence-v3"
+BRIEFING_EVIDENCE_PACKET_VERSION = "briefing-evidence-v4"
 
 MEMORY_SOURCE_PACKET_VERSION = "memory-sources-v2"
 

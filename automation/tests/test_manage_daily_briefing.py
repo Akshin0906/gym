@@ -6,7 +6,6 @@ import os
 import plistlib
 import shutil
 import signal
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -20,7 +19,7 @@ from pathlib import Path
 SOURCE_AUTOMATION = Path(__file__).resolve().parents[1]
 # Pinned in the installer, in briefing/constants.py, and in the guide itself.
 # The fixture guide must declare it or the staged-release check refuses.
-EVIDENCE_GUIDE_VERSION = "2026-09-08-shared-evidence-guide-v1"
+EVIDENCE_GUIDE_VERSION = "2026-12-14-training-only-v2"
 DAILY_LABEL = "com.workout-tracker.codex-daily-briefing"
 AWAKE_LABEL = "com.workout-tracker.codex-keep-awake"
 
@@ -34,7 +33,6 @@ class ManageDailyBriefingTests(unittest.TestCase):
         self.automation = self.project / "automation"
         self.home = self.base / "home"
         self.runtime = self.base / "runtime"
-        self.oura_source = self.base / "oura-source"
         self.launchctl_state = self.base / "launchctl-state"
         self.launchctl_log = self.base / "launchctl.jsonl"
         self.doctor_log = self.base / "doctor.jsonl"
@@ -58,7 +56,6 @@ class ManageDailyBriefingTests(unittest.TestCase):
         )
         (self.home / ".codex" / "auth.json").chmod(0o600)
         self._write_release_fixture()
-        self._write_oura_source("v1", "source-v1")
         self.fake_launchctl = self._write_fake_launchctl()
         self.fake_mv = self._write_fake_mv()
 
@@ -75,7 +72,6 @@ class ManageDailyBriefingTests(unittest.TestCase):
         "safety.py",
         "textutil.py",
         "measurement.py",
-        "recovery.py",
         "cloudclient.py",
         "evidence.py",
         "memory.py",
@@ -166,7 +162,7 @@ class ManageDailyBriefingTests(unittest.TestCase):
                 )
 
                 RUNNER_VERSION = "fixture"
-                EVIDENCE_GUIDE_VERSION = "2026-09-08-shared-evidence-guide-v1"
+                EVIDENCE_GUIDE_VERSION = "2026-12-14-training-only-v2"
 
 
                 def read_evidence_guide(path):
@@ -198,15 +194,13 @@ class ManageDailyBriefingTests(unittest.TestCase):
                     if "--doctor" not in sys.argv:
                         return 0
                     release = Path(os.environ["WORKOUT_RELEASE_ROOT"]).resolve()
-                    oura = Path(os.environ["WORKOUT_OURA_ROOT"]).resolve()
                     auth = codex_home / "auth.json"
                     evidence = {
                         "release": release.joinpath("release-version.txt").read_text().strip(),
-                        "oura": oura.joinpath("code-version.txt").read_text().strip(),
+                        "hasCompanionRoot": "WORKOUT_OURA_ROOT" in os.environ,
                         "codexEntries": sorted(item.name for item in codex_home.iterdir()),
                         "codexHomeMode": stat.S_IMODE(codex_home.stat().st_mode),
                         "authMode": stat.S_IMODE(auth.stat().st_mode),
-                        "mutableEnv": oura.joinpath(".env").read_text().strip(),
                     }
                     log = os.environ.get("FAKE_DOCTOR_LOG")
                     if log:
@@ -268,49 +262,6 @@ class ManageDailyBriefingTests(unittest.TestCase):
             original = "\n".join(lines) + "\n"
         wrapper.write_text(original, encoding="utf-8")
         wrapper.chmod(0o700)
-
-    def _write_oura_source(self, code_version: str, mutable_value: str) -> None:
-        shutil.rmtree(self.oura_source, ignore_errors=True)
-        package = self.oura_source / "oura_health"
-        reports = self.oura_source / "reports"
-        data = self.oura_source / "data"
-        package.mkdir(parents=True)
-        reports.mkdir()
-        data.mkdir()
-        (package / "__init__.py").write_text("", encoding="utf-8")
-        (package / "__main__.py").write_text(
-            f"CODE_VERSION = {code_version!r}\n", encoding="utf-8"
-        )
-        (self.oura_source / "code-version.txt").write_text(
-            code_version + "\n", encoding="utf-8"
-        )
-        (self.oura_source / "run_daily.sh").write_text(
-            "#!/usr/bin/env bash\nset -euo pipefail\nexit 0\n", encoding="utf-8"
-        )
-        (self.oura_source / "run_daily.sh").chmod(0o700)
-        (self.oura_source / ".env").write_text(
-            f"OURA_TOKEN={mutable_value}\n", encoding="utf-8"
-        )
-        (reports / "source-report.txt").write_text(mutable_value + "\n", encoding="utf-8")
-        self._write_database(data / "oura_health.sqlite3", mutable_value)
-
-    def _create_legacy_oura_runtime(self, mutable_value: str) -> Path:
-        legacy = self.runtime / "oura-codex-health"
-        legacy.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(self.oura_source, legacy)
-        (legacy / ".env").write_text(
-            f"OURA_TOKEN={mutable_value}\n", encoding="utf-8"
-        )
-        self._write_database(legacy / "data" / "oura_health.sqlite3", mutable_value)
-        (legacy / "reports" / "custom.txt").write_text("keep-me\n", encoding="utf-8")
-        return legacy
-
-    @staticmethod
-    def _write_database(path: Path, value: str) -> None:
-        path.unlink(missing_ok=True)
-        with sqlite3.connect(path) as database:
-            database.execute("CREATE TABLE marker (value TEXT NOT NULL)")
-            database.execute("INSERT INTO marker (value) VALUES (?)", (value,))
 
     def _write_fake_launchctl(self) -> Path:
         binary = self.base / "fake-launchctl"
@@ -435,6 +386,7 @@ class ManageDailyBriefingTests(unittest.TestCase):
     def _environment(self, **updates: str) -> dict[str, str]:
         env = os.environ.copy()
         for name in (
+            "WORKOUT_OURA_ROOT",
             "FAKE_DOCTOR_FAIL",
             "FAKE_DOCTOR_SLEEP_SECONDS",
             "FAKE_DOCTOR_STARTED",
@@ -446,8 +398,9 @@ class ManageDailyBriefingTests(unittest.TestCase):
         env.update(
             {
                 "HOME": str(self.home),
+                "CODEX_HOME": str(self.home / ".codex"),
+                "WORKOUT_CODEX_AUTH_SOURCE": str(self.home / ".codex" / "auth.json"),
                 "WORKOUT_AUTOMATION_RUNTIME": str(self.runtime),
-                "WORKOUT_OURA_SOURCE": str(self.oura_source),
                 "WORKOUT_LAUNCHCTL": str(self.fake_launchctl),
                 "WORKOUT_MV": str(self.fake_mv),
                 "WORKOUT_INSTALL_LOCK_TIMEOUT_SECONDS": "1",
@@ -485,30 +438,16 @@ class ManageDailyBriefingTests(unittest.TestCase):
     def _loaded(self, label: str) -> bool:
         return (self.launchctl_state / f"loaded-{label}").exists()
 
-    def _database_value(self) -> str:
-        with sqlite3.connect(self.runtime / "oura-mutable" / "data" / "oura_health.sqlite3") as db:
-            row = db.execute("SELECT value FROM marker").fetchone()
-        assert row
-        return str(row[0])
-
     def _live_fingerprint(self) -> dict[str, object]:
         agents = self.home / "Library" / "LaunchAgents"
         return {
             "current": os.readlink(self.runtime / "current"),
-            "oura": os.readlink(self.runtime / "oura-codex-health"),
             "dailyPlist": (agents / f"{DAILY_LABEL}.plist").read_bytes(),
             "awakePlist": (agents / f"{AWAKE_LABEL}.plist").read_bytes(),
-            "mutableEnv": (self.runtime / "oura-mutable" / ".env").read_bytes(),
-            "database": self._database_value(),
-            "reports": {
-                str(path.relative_to(self.runtime / "oura-mutable" / "reports")): path.read_bytes()
-                for path in (self.runtime / "oura-mutable" / "reports").rglob("*")
-                if path.is_file()
-            },
+            "codexHomeIdentity": (self.runtime / "codex-home").stat().st_ino,
+            "auth": (self.runtime / "codex-home" / "auth.json").read_bytes(),
+            "credential": (self.runtime / "credentials.env").read_bytes(),
             "releases": sorted(path.name for path in (self.runtime / "releases").iterdir()),
-            "ouraReleases": sorted(
-                path.name for path in (self.runtime / "oura-releases").iterdir()
-            ),
             "rollbackBundles": sorted(
                 path.name for path in (self.runtime / "rollback-bundles").iterdir()
             ),
@@ -582,50 +521,21 @@ class ManageDailyBriefingTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(os.readlink(self.runtime / "current"), live_before)
 
-    def test_successful_update_preserves_mutable_oura_and_retains_rollback_bundle(self) -> None:
+    def test_successful_update_retains_rollback_bundle(self) -> None:
         self._install("v1")
         old_current = os.readlink(self.runtime / "current")
-        old_oura = os.readlink(self.runtime / "oura-codex-health")
         agents = self.home / "Library" / "LaunchAgents"
         old_daily = (agents / f"{DAILY_LABEL}.plist").read_bytes()
         old_awake = (agents / f"{AWAKE_LABEL}.plist").read_bytes()
 
-        (self.runtime / "oura-mutable" / ".env").write_text(
-            "OURA_TOKEN=live-custom\n", encoding="utf-8"
-        )
-        self._write_database(
-            self.runtime / "oura-mutable" / "data" / "oura_health.sqlite3", "live-custom"
-        )
-        (self.runtime / "oura-mutable" / "reports" / "custom.txt").write_text(
-            "keep-me\n", encoding="utf-8"
-        )
-        self._write_oura_source("v2", "source-v2")
         self._set_release_version("v2")
         self._clear_launchctl_log()
 
         result = self._run_manager()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         new_current = os.readlink(self.runtime / "current")
-        new_oura = os.readlink(self.runtime / "oura-codex-health")
         self.assertNotEqual(new_current, old_current)
-        self.assertNotEqual(new_oura, old_oura)
         self.assertTrue(Path(old_current).is_dir())
-        self.assertTrue(Path(old_oura).is_dir())
-        self.assertEqual((Path(new_oura) / "code-version.txt").read_text().strip(), "v2")
-        self.assertEqual(
-            (self.runtime / "oura-mutable" / ".env").read_text().strip(),
-            "OURA_TOKEN=live-custom",
-        )
-        self.assertEqual(self._database_value(), "live-custom")
-        self.assertEqual(
-            (self.runtime / "oura-mutable" / "reports" / "custom.txt").read_text(),
-            "keep-me\n",
-        )
-        self.assertEqual(
-            (self.runtime / "oura-codex-health" / ".env").read_text().strip(),
-            "OURA_TOKEN=live-custom",
-        )
-
         codex_home = self.runtime / "codex-home"
         self.assertEqual([item.name for item in codex_home.iterdir()], ["auth.json"])
         self.assertEqual(stat.S_IMODE(codex_home.stat().st_mode), 0o700)
@@ -654,13 +564,16 @@ class ManageDailyBriefingTests(unittest.TestCase):
         bundle = self.runtime / "rollback-bundles" / release_id
         metadata = json.loads((bundle / "metadata.json").read_text(encoding="utf-8"))
         self.assertEqual(metadata["previous"]["release"]["target"], old_current)
-        self.assertEqual(metadata["previous"]["ouraRelease"]["target"], old_oura)
+        self.assertEqual(metadata["bundleVersion"], 2)
+        self.assertNotIn("ouraRelease", metadata["previous"])
+        self.assertNotIn("ouraRelease", metadata["replacement"])
+        self.assertNotIn("WORKOUT_OURA_ROOT", daily_plist["EnvironmentVariables"])
+        self.assertEqual(list(self.runtime.glob("oura*")), [])
         self.assertEqual((bundle / "daily.plist").read_bytes(), old_daily)
         self.assertEqual((bundle / "awake.plist").read_bytes(), old_awake)
         self.assertEqual(stat.S_IMODE(bundle.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((bundle / "metadata.json").stat().st_mode), 0o600)
         self.assertEqual(len(list((self.runtime / "releases").iterdir())), 2)
-        self.assertEqual(len(list((self.runtime / "oura-releases").iterdir())), 2)
         self.assertEqual(len(list((self.runtime / "rollback-bundles").iterdir())), 2)
 
         bootouts = [call for call in self._launchctl_calls() if call[0] == "bootout"]
@@ -668,7 +581,7 @@ class ManageDailyBriefingTests(unittest.TestCase):
         self.assertTrue(all(call[1] == "--wait" for call in bootouts))
         doctor = json.loads(self.doctor_log.read_text().splitlines()[-1])
         self.assertEqual(doctor["release"], "v2")
-        self.assertEqual(doctor["oura"], "v2")
+        self.assertFalse(doctor["hasCompanionRoot"])
         self.assertEqual(doctor["codexEntries"], ["auth.json"])
         self.assertTrue(
             any(call[0] == "kickstart" for call in self._launchctl_calls()),
@@ -679,7 +592,6 @@ class ManageDailyBriefingTests(unittest.TestCase):
     def test_held_runner_lock_times_out_without_touching_live_state(self) -> None:
         self._install()
         before = self._live_fingerprint()
-        self._write_oura_source("v2", "source-v2")
         self._set_release_version("v2")
         self._clear_launchctl_log()
         lock_path = self.runtime / "state" / "runner.lock"
@@ -760,78 +672,85 @@ class ManageDailyBriefingTests(unittest.TestCase):
         self.assertEqual(self._live_fingerprint(), before)
         self.assertEqual(self._launchctl_calls(), [])
 
-    def test_legacy_oura_directory_migrates_without_losing_mutable_data(self) -> None:
-        self._create_legacy_oura_runtime("legacy-custom")
-        self._write_oura_source("v2", "source-v2")
+    def test_update_and_rollback_leave_existing_companion_data_alone(self) -> None:
+        self._install()
+        # Simulate an older installation. The companion has no valid source,
+        # credentials or database, and should never be read, copied or moved.
+        release = self.runtime / "oura-releases" / "previous"
+        release.mkdir(parents=True)
+        live = self.runtime / "oura-codex-health"
+        live.symlink_to(release)
+        data = self.runtime / "oura-mutable"
+        data.mkdir()
+        marker = data / "independent.txt"
+        marker.write_text("preserve me", encoding="utf-8")
+        marker.chmod(0o640)
+        original = marker.stat()
+
+        for fail in (False, True):
+            with self.subTest(rollback=fail):
+                result = self._run_manager(
+                    env_updates={"FAKE_DOCTOR_FAIL": "1" if fail else "0"}
+                )
+                self.assertEqual(result.returncode == 0, not fail, result.stderr)
+                self.assertEqual(os.readlink(live), str(release))
+                self.assertEqual(list(release.parent.iterdir()), [release])
+                self.assertEqual(marker.read_text(), "preserve me")
+                self.assertEqual(marker.stat().st_ino, original.st_ino)
+                self.assertEqual(marker.stat().st_mode, original.st_mode)
+                self._assert_agents_loaded()
+
+    def test_failed_first_install_preserves_unmanaged_directory(self) -> None:
+        legacy = self.runtime / "oura-codex-health"
+        legacy.mkdir(parents=True)
+        original = legacy.stat()
         self._set_release_version("v2")
+        result = self._run_manager("install", env_updates={"FAKE_DOCTOR_FAIL": "1"})
 
-        result = self._run_manager("install")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((self.runtime / "oura-codex-health").is_symlink())
-        self.assertEqual(
-            (self.runtime / "oura-mutable" / ".env").read_text().strip(),
-            "OURA_TOKEN=legacy-custom",
-        )
-        self.assertEqual(self._database_value(), "legacy-custom")
-        self.assertEqual(
-            (self.runtime / "oura-mutable" / "reports" / "custom.txt").read_text(),
-            "keep-me\n",
-        )
-        current = Path(os.readlink(self.runtime / "current"))
-        bundle = self.runtime / "rollback-bundles" / current.name
-        metadata = json.loads((bundle / "metadata.json").read_text(encoding="utf-8"))
-        previous_oura = metadata["previous"]["ouraRelease"]
-        self.assertEqual(previous_oura["kind"], "directory")
-        legacy_path = Path(previous_oura["legacyPath"])
-        self.assertTrue(legacy_path.is_dir())
-        self.assertEqual((legacy_path / "code-version.txt").read_text().strip(), "v1")
-        self.assertEqual((legacy_path / ".env").read_text().strip(), "OURA_TOKEN=legacy-custom")
-        self._assert_agents_loaded()
-
-    def test_failed_legacy_oura_migration_restores_original_directory(self) -> None:
-        legacy = self._create_legacy_oura_runtime("legacy-custom")
-        self._write_oura_source("v2", "source-v2")
-        self._set_release_version("v2")
-
-        result = self._run_manager(
-            "install", env_updates={"FAKE_DOCTOR_FAIL": "1"}
-        )
         self.assertNotEqual(result.returncode, 0)
-        self.assertTrue(legacy.is_dir())
+        self.assertIn("restoring the previous installation", result.stderr)
         self.assertFalse(legacy.is_symlink())
-        self.assertEqual((legacy / "code-version.txt").read_text().strip(), "v1")
-        self.assertEqual((legacy / ".env").read_text().strip(), "OURA_TOKEN=legacy-custom")
-        with sqlite3.connect(legacy / "data" / "oura_health.sqlite3") as database:
-            row = database.execute("SELECT value FROM marker").fetchone()
-        self.assertEqual(row, ("legacy-custom",))
+        self.assertEqual(legacy.stat().st_ino, original.st_ino)
         self.assertFalse((self.runtime / "current").exists())
-        self.assertFalse((self.runtime / "oura-mutable").exists())
         self.assertEqual(list((self.runtime / "releases").iterdir()), [])
-        self.assertEqual(list((self.runtime / "oura-releases").iterdir()), [])
         self.assertEqual(list((self.runtime / "rollback-bundles").iterdir()), [])
         self.assertFalse(self._loaded(DAILY_LABEL))
         self.assertFalse(self._loaded(AWAKE_LABEL))
 
-    def test_invalid_staged_oura_code_does_not_reload_agents(self) -> None:
+    def test_interrupted_legacy_update_keeps_backups_and_stops_before_reload(self) -> None:
         self._install()
         before = self._live_fingerprint()
-        self._write_oura_source("v2", "source-v2")
-        (self.oura_source / "oura_health" / "__main__.py").write_text(
-            "def broken(\n", encoding="utf-8"
-        )
         self._clear_launchctl_log()
-
-        result = self._run_manager()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("failed before the live installation changed", result.stderr)
-        self.assertEqual(self._live_fingerprint(), before)
-        self.assertEqual(self._launchctl_calls(), [])
-        self._assert_agents_loaded()
+        transaction = self.runtime / ".install-20261130T120000-1234"
+        backup = transaction / "backup" / "oura-mutable"
+        backup.mkdir(parents=True)
+        marker = backup / "important.txt"
+        marker.write_text("retained", encoding="utf-8")
+        for has_metadata in (False, True):
+            with self.subTest(metadata=has_metadata):
+                if has_metadata:
+                    (transaction / "transaction.json").write_text(
+                        json.dumps({"transactionVersion": 1, "phase": "switching"})
+                    )
+                result = self._run_manager()
+                self.assertEqual(result.returncode, 74, result.stdout + result.stderr)
+                self.assertIn("previous installer", result.stderr)
+                self.assertEqual(marker.read_text(), "retained")
+                self.assertEqual(self._live_fingerprint(), before)
+                self.assertEqual(self._launchctl_calls(), [])
+                self._assert_agents_loaded()
 
     def test_doctor_failure_rolls_back_links_plists_bundles_and_agents(self) -> None:
         self._install()
+        # An upgrade may replace an older agent that passed a companion path.
+        # A failed update must restore the entire previous agent configuration.
+        plist = self.home / "Library" / "LaunchAgents" / f"{DAILY_LABEL}.plist"
+        previous = plistlib.loads(plist.read_bytes())
+        previous["EnvironmentVariables"]["WORKOUT_OURA_ROOT"] = str(
+            self.runtime / "oura-codex-health"
+        )
+        plist.write_bytes(plistlib.dumps(previous))
         before = self._live_fingerprint()
-        self._write_oura_source("v2", "source-v2")
         self._set_release_version("v2")
         self._clear_launchctl_log()
 
@@ -847,7 +766,6 @@ class ManageDailyBriefingTests(unittest.TestCase):
     def test_daily_bootstrap_failure_rolls_back_while_lock_remains_held(self) -> None:
         self._install()
         before = self._live_fingerprint()
-        self._write_oura_source("v2", "source-v2")
         self._set_release_version("v2")
         self._clear_launchctl_log()
 
@@ -861,14 +779,13 @@ class ManageDailyBriefingTests(unittest.TestCase):
             (self.launchctl_state / f"failed-bootstrap-{DAILY_LABEL}").exists()
         )
 
-    def test_failed_move_of_old_mutable_tree_never_deletes_the_original(self) -> None:
+    def test_failed_move_of_codex_home_never_deletes_the_original(self) -> None:
         self._install()
         before = self._live_fingerprint()
-        self._write_oura_source("v2", "source-v2")
         self._set_release_version("v2")
 
         result = self._run_manager(
-            env_updates={"FAKE_MV_FAIL_SOURCE": str(self.runtime / "oura-mutable")}
+            env_updates={"FAKE_MV_FAIL_SOURCE": str(self.runtime / "codex-home")}
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self._live_fingerprint(), before)
@@ -880,7 +797,6 @@ class ManageDailyBriefingTests(unittest.TestCase):
         (self.launchctl_state / f"disabled-{DAILY_LABEL}").touch()
         (self.launchctl_state / f"disabled-{AWAKE_LABEL}").touch()
         before = self._live_fingerprint()
-        self._write_oura_source("v2", "source-v2")
         self._set_release_version("v2")
 
         result = self._run_manager(env_updates={"FAKE_DOCTOR_FAIL": "1"})
@@ -893,8 +809,6 @@ class ManageDailyBriefingTests(unittest.TestCase):
     def test_recovery_failure_is_distinct_retained_and_retried_next_update(self) -> None:
         self._install()
         old_current = os.readlink(self.runtime / "current")
-        old_oura = os.readlink(self.runtime / "oura-codex-health")
-        self._write_oura_source("v2", "source-v2")
         self._set_release_version("v2")
 
         failed = self._run_manager(
@@ -911,15 +825,19 @@ class ManageDailyBriefingTests(unittest.TestCase):
             (transactions[0] / "transaction.json").read_text(encoding="utf-8")
         )
         self.assertIn(state["phase"], {"switched", "validated"})
+        self.assertEqual(state["transactionVersion"], 2)
+        self.assertNotIn("ouraRelease", state["new"])
+        self.assertNotIn("oura", state["old"])
+        self.assertNotIn("mutablePresent", state["old"])
+        self.assertNotIn("mutableIdentity", state["old"])
         self.assertEqual(os.readlink(self.runtime / "current"), old_current)
-        self.assertEqual(os.readlink(self.runtime / "oura-codex-health"), old_oura)
 
         recovered = self._run_manager()
         self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
         self.assertIn("Recovering interrupted daily automation transaction", recovered.stderr)
         self.assertEqual(list(self.runtime.glob(".install-*")), [])
         self.assertEqual(
-            (self.runtime / "oura-codex-health" / "code-version.txt").read_text().strip(),
+            (self.runtime / "current" / "release-version.txt").read_text().strip(),
             "v2",
         )
         self._assert_agents_loaded()
@@ -927,7 +845,6 @@ class ManageDailyBriefingTests(unittest.TestCase):
     def test_sigterm_during_doctor_rolls_back_instead_of_exiting_successfully(self) -> None:
         self._install()
         before = self._live_fingerprint()
-        self._write_oura_source("v2", "source-v2")
         self._set_release_version("v2")
         self._clear_launchctl_log()
         started = self.base / "doctor-started"
