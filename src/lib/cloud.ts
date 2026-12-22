@@ -1370,7 +1370,7 @@ export function installCloudBriefingRefresh(): void {
       }
       await fetchCloudUpdates()
     } catch {
-      // Foreground fetch is advisory; the cached briefing remains visible.
+      // A failed foreground refresh leaves the cached briefing intact.
     } finally {
       inFlight = false
     }

@@ -1,38 +1,29 @@
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarDays, Dumbbell, Layers3, type LucideIcon } from 'lucide-react'
+import { CalendarDays, Layers3, type LucideIcon } from 'lucide-react'
 import { LiftProgressCard } from '../components/LiftProgressCard'
 import { Header, SettingsLink } from '../components/Header'
 import { CountUp } from '../components/CountUp'
 import { LoadFailure } from '../components/Feedback'
 import { StatsCardSkeleton } from '../components/Skeleton'
 import { listAllExercises } from '../db/repositories/exercises'
-import { readStatsSetHistory } from '../db/repositories/sessions'
+import { listAllSets } from '../db/repositories/sessions'
 import type {
   Exercise,
   LoggedSet,
   MuscleGroup,
 } from '../db/types'
-import {
-  buildWeeklySetCountsSplit,
-  lastNIsoWeeks,
-  summarizeTonnage,
-} from '../lib/analytics'
-import { countWorkingSets } from '../lib/measurement'
+import { buildWeeklySetCountsSplit, type WeeklySetCountRow } from '../lib/analytics'
+import { muscleActivity, WEEK_OPTIONS } from '../lib/trainingProgress'
+import { MuscleHeatmap } from '../components/MuscleHeatmap'
 import { MUSCLE_COLORS, MUSCLE_LABEL, MUSCLE_ORDER } from '../lib/muscles'
-import { format, isWithinInterval, subDays } from 'date-fns'
+import { useLocalDay } from '../lib/useLocalDay'
+import { format, startOfWeek, subWeeks } from 'date-fns'
 import '../stats-coach.css'
 
 const RECENT_WEEKS = 4
 
-function fmtVolume(n: number): string {
-  return n.toLocaleString(undefined, { maximumFractionDigits: 1 })
-}
-
 export function StatsScreen() {
-  const [{ sets: allSets, volumeSets }, setHistory] = useState<{
-    sets: LoggedSet[]
-    volumeSets: LoggedSet[]
-  }>({ sets: [], volumeSets: [] })
+  const [allSets, setHistory] = useState<LoggedSet[]>([])
   const [exMap, setExMap] = useState<Map<string, Exercise>>(new Map())
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -41,7 +32,7 @@ export function StatsScreen() {
   useEffect(() => {
     void (async () => {
       try {
-        const [history, exs] = await Promise.all([readStatsSetHistory(), listAllExercises()])
+        const [history, exs] = await Promise.all([listAllSets(), listAllExercises()])
         setHistory(history)
         setExMap(new Map(exs.map(exercise => [exercise.id, exercise])))
         setLoadError(null)
@@ -55,7 +46,7 @@ export function StatsScreen() {
   }, [reloadToken])
 
   const setCountWeeks = useMemo(
-    () => buildWeeklySetCountsSplit(allSets, exMap),
+    () => buildWeeklySetCountsSplit(allSets, exMap, WEEK_OPTIONS),
     [allSets, exMap],
   )
 
@@ -68,35 +59,22 @@ export function StatsScreen() {
     return MUSCLE_ORDER.filter((m) => present.has(m))
   }, [setCountWeeks])
 
+  const today = useLocalDay()
+  const week = startOfWeek(today, WEEK_OPTIONS).getTime()
   const recentSetCountWeeks = useMemo(() => {
-    const byKey = new Map(setCountWeeks.map((row) => [row.weekKey, row]))
-    // Use calendar weeks so gaps stay visible even when no sets were logged.
-    return lastNIsoWeeks([], RECENT_WEEKS).map(
-      (week) =>
-        byKey.get(week.weekKey) ?? {
-          weekKey: week.weekKey,
-          weekStart: week.weekStart,
-          direct: {},
-          secondary: {},
-        },
-    )
-  }, [setCountWeeks])
+    const byStart = new Map(setCountWeeks.map(row => [row.weekStart, row]))
+    return Array.from({ length: RECENT_WEEKS }, (_, i): WeeklySetCountRow => {
+      const weekStart = subWeeks(week, RECENT_WEEKS - 1 - i).getTime()
+      return byStart.get(weekStart) ?? {
+        weekStart, weekKey: format(weekStart, 'yyyy-MM-dd'), direct: {}, secondary: {},
+      }
+    })
+  }, [setCountWeeks, week])
 
-  const summary = useMemo(() => {
-    const now = new Date()
-    const weekAgo = subDays(now, 7)
-    const inWeek = volumeSets.filter((s) =>
-      isWithinInterval(s.loggedAt, { start: weekAgo, end: now }),
-    )
-    const tonnage = summarizeTonnage(inWeek)
-    const sessions7d = new Set(inWeek.map((s) => s.workoutSessionId)).size
-    const workingSets7d = countWorkingSets(inWeek)
-    const warmupSets7d = inWeek.length - workingSets7d
-    return { tonnage, sessions7d, workingSets7d, warmupSets7d }
-  }, [volumeSets])
-
+  const summary = useMemo(() => muscleActivity(allSets, exMap, new Date(today)), [allSets, exMap, today])
+  const range = week === today ? format(today, 'MMMM d') : format(week, 'MMM d') + ' – ' + format(today, 'MMM d')
   const header = (
-    <Header title="Stats" subtitle={format(new Date(), 'EEEE, MMMM d')} right={<SettingsLink />} />
+    <Header title="Stats" subtitle={range} right={<SettingsLink />} />
   )
 
   if (loadError) {
@@ -118,8 +96,7 @@ export function StatsScreen() {
     return (
       <>
         {header}
-        <div className="max-w-md mx-auto px-4 py-4 stats-summary [&>:last-child]:col-span-2">
-          <StatsCardSkeleton />
+        <div className="max-w-md mx-auto px-4 py-4 stats-summary">
           <StatsCardSkeleton />
           <StatsCardSkeleton />
         </div>
@@ -132,48 +109,22 @@ export function StatsScreen() {
       {header}
       <div className="stats-page px-4 pb-5 mx-auto max-w-md">
         <section>
-          <h2 className="stats-heading">
-            Last 7 days
-          </h2>
+          <h2 className="sr-only">This week</h2>
           <div className="stats-summary">
             <SummaryCard
               icon={CalendarDays}
               label="Sessions"
-              value={summary.sessions7d}
+              value={summary.sessions}
             />
             <SummaryCard
               icon={Layers3}
               label="Working sets"
-              value={summary.workingSets7d}
-            />
-            <SummaryCard
-              icon={Dumbbell}
-              label="Volume"
-              value={summary.tonnage.tonnage}
-              suffix=" lb·reps"
-              format={fmtVolume}
+              value={summary.workingSets}
             />
           </div>
-          {(summary.warmupSets7d > 0 || summary.tonnage.excludedSets > 0 || summary.tonnage.assumedUnitSets > 0) && (
-            <details className="stats-note">
-              <summary className="cursor-pointer min-h-11 py-3">
-                {summary.tonnage.excludedSets > 0
-                  ? 'Some sets excluded from volume'
-                  : summary.tonnage.assumedUnitSets > 0 ? 'Some weights use assumed units' : 'About warm-up sets'}
-              </summary>
-              <p className="leading-relaxed">
-                Volume counts each set once.
-                {summary.warmupSets7d > 0 &&
-                  ` ${summary.warmupSets7d} warm-up set${summary.warmupSets7d === 1 ? '' : 's'} excluded from the set count.`}
-                {summary.tonnage.excludedSets > 0 &&
-                  ` ${summary.tonnage.excludedSets} set${summary.tonnage.excludedSets === 1 ? '' : 's'} excluded from volume (recorded per dumbbell with no dumbbell count, as a machine setting, as assistance, or as added bodyweight).`}
-                {summary.tonnage.assumedUnitSets > 0 &&
-                  ` ${summary.tonnage.assumedUnitSets} set${summary.tonnage.assumedUnitSets === 1 ? '' : 's'} assume pounds because no load unit was recorded.`}
-              </p>
-            </details>
-          )}
         </section>
 
+        <MuscleHeatmap muscles={summary.muscles} />
         <LiftProgressCard sets={allSets} exercises={exMap} />
 
         <section className="space-y-2">
@@ -275,24 +226,19 @@ function SummaryCard({
   icon: Icon,
   label,
   value,
-  suffix,
-  format,
 }: {
   icon: LucideIcon
   label: string
   value: number
-  suffix?: string
-  format?: (n: number) => string
 }) {
   return (
-    <div className={suffix ? 'card stats-volume' : 'card stats-total'}>
+    <div className="card stats-total">
       <div className="stats-label">
         <span className="stats-icon"><Icon size={17} /></span>
         {label}
       </div>
       <strong className="nums">
-        <CountUp value={value} format={format} />
-        {suffix && <small>{suffix}</small>}
+        <CountUp value={value} />
       </strong>
     </div>
   )

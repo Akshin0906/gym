@@ -26,15 +26,13 @@ vi.mock('react-router', async () => {
   return { ...actual, useNavigate: () => navigate }
 })
 
-// The briefing card owns its own cloud fetches; this suite is about the screen's
-// ordering and entry actions, so the network is stubbed out entirely.
+// Isolate navigation and workout entry from cloud sync.
 vi.mock('../lib/cloud', async () => {
   const actual = await vi.importActual<typeof import('../lib/cloud')>(
     '../lib/cloud',
   )
   return {
     ...actual,
-    fetchLatestCloudBriefing: vi.fn().mockResolvedValue(null),
     isCloudConfigured: () => false,
     syncPendingLocalChanges: vi.fn().mockResolvedValue('not_paired'),
   }
@@ -75,7 +73,7 @@ async function createPlan() {
 }
 
 // Reads the rendered DOM order of the main cards, which is the actual claim:
-// the workout has to come before the briefing, Coach, and note cards.
+// the workout has to come before the Coach and note cards.
 function cardOrder(): string[] {
   const order: string[] = []
   const root = document.body
@@ -182,12 +180,11 @@ describe('Today screen (browser)', () => {
     await screen.findByRole('heading', { name: 'Lower A' })
     expect(screen.getByText('Upper / Lower')).toBeTruthy()
     expect(screen.getByText('1 exercise · 1 set')).toBeTruthy()
-    const picker = screen.getByText('Or pick a session')
-    expect(picker.closest('details')?.open).toBe(true)
-    expect(await screen.findByText('Incline press, Cable fly')).toBeTruthy()
-    await userEvent.click(picker)
+    const picker = screen.getByText('Or choose a session')
     expect(picker.closest('details')?.open).toBe(false)
     await userEvent.click(picker)
+    expect(picker.closest('details')?.open).toBe(true)
+    expect(await screen.findByText('Incline press, Cable fly')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Upper A' }))
     expect(navigate).toHaveBeenCalledWith(`/preview/${templateId}`)
     expect(await db.workoutSessions.count()).toBe(1)
@@ -255,7 +252,7 @@ describe('Today screen (browser)', () => {
     ).toHaveLength(1)
   })
 
-  it('puts the next workout above the briefing, Coach, and note cards', async () => {
+  it('puts the next workout above the Coach and note cards', async () => {
     const programId = await createProgram('Upper/Lower')
     await addSessionTemplate(programId, 'Upper A')
     await setProgramActive(programId)
@@ -265,6 +262,7 @@ describe('Today screen (browser)', () => {
 
     expect(cardOrder()[0]).toBe('primary')
     expect(cardOrder()).toContain('coach')
+    expect(screen.queryByText(/AI briefing/i)).toBeNull()
   })
 
   it('puts an in-progress workout first and resumes it', async () => {

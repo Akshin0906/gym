@@ -1,0 +1,104 @@
+import { subWeeks } from 'date-fns'
+import { describe, expect, it } from 'vitest'
+import { trainingProgress, muscleActivity } from './trainingProgress'
+import type { Exercise, LoggedSet } from '../db/types'
+
+const now = new Date('2026-11-09T18:00:00')
+const sunday = new Date('2026-11-08T00:00:00')
+function session(id: string, when: Date) {
+  return { id, name: id, startedAt: when.getTime(), completedAt: when.getTime() }
+}
+function set(workoutSessionId: string, exerciseId = 'press') {
+  return { workoutSessionId, exerciseId }
+}
+
+describe('workout consistency', () => {
+  it('counts two sessions on Sunday once each and keeps Saturday in the prior week', () => {
+    const sessions = [
+      session('before', new Date('2026-11-07T23:59:59')),
+      session('a', sunday),
+      session('b', sunday),
+    ]
+    const result = trainingProgress(
+      sessions,
+      [set('before'), set('a'), set('a'), set('a', 'row'), set('b')],
+      now,
+    )
+    expect(result.days).toHaveLength(84)
+    expect(result.days[0].date.getDay()).toBe(0)
+    expect(result.current[0].date).toEqual(sunday)
+    expect(result.current[0].workouts[0]).toMatchObject({ sets: 3, exercises: 2 })
+    expect(result.current[0].sets).toBe(4)
+    expect(result.current[1].future).toBe(false)
+    expect(result.current[2].future).toBe(true)
+    expect(result).toMatchObject({ weeklyCount: 2, workouts: 3, sets: 5, streak: 2 })
+  })
+
+  it('keeps a streak while the new week is open, even beyond the visible calendar', () => {
+    const sessions = Array.from({ length: 13 }, (_, i) => session(String(i), subWeeks(sunday, i + 1)))
+    const sets = sessions.map((s) => set(s.id))
+    expect(trainingProgress(sessions, sets, now)).toMatchObject({
+      workouts: 11,
+      weeklyCount: 0,
+      streak: 13,
+    })
+    expect(trainingProgress(sessions.slice(1), sets, now).streak).toBe(0)
+    expect(
+      trainingProgress(
+        sessions.filter((s) => s.id !== '2'),
+        sets,
+        now,
+      ).streak,
+    ).toBe(2)
+  })
+
+  it('skips unfinished sessions, empty workouts, warm-ups, future workouts, and orphan sets', () => {
+    const result = trainingProgress(
+      [
+        { ...session('live', sunday), completedAt: null },
+        session('empty', sunday),
+        session('warm', sunday),
+        session('future', new Date('2026-11-10T12:00:00')),
+      ],
+      [set('live'), set('missing'), set('future'), { ...set('warm'), setKind: 'warmup' }],
+      now,
+    )
+    expect(result).toMatchObject({ workouts: 0, weeklyCount: 0, sets: 0, streak: 0 })
+  })
+})
+
+it('counts only direct working sets since Sunday and includes legacy sets', () => {
+  const exercise: Exercise = {
+    id: 'press',
+    name: 'Press',
+    primaryMuscle: 'chest',
+    secondaryMuscles: ['triceps'],
+    createdAt: 0,
+    isCustom: true,
+    hiddenFromLibrary: false,
+    notes: '',
+    defaultRestSeconds: 90,
+  }
+  const base: LoggedSet = {
+    ...set('a'),
+    id: 'first',
+    loggedAt: sunday.getTime(),
+    weightLbs: 10,
+    reps: 8,
+    rpe: null,
+    setNumber: 1,
+  }
+  const result = muscleActivity(
+    [
+      base,
+      { ...base, id: 'second', setKind: 'working' },
+      { ...base, id: 'warm', setKind: 'warmup' },
+      { ...base, id: 'prior', loggedAt: Date.parse('2026-11-07T23:59:59') },
+    ],
+    new Map([[exercise.id, exercise]]),
+    now,
+  )
+  expect(result).toMatchObject({ workingSets: 2, sessions: 1 })
+  expect(result.muscles[0]).toMatchObject({ id: 'chest', count: 2, lifts: [['Press', 2]], level: 1 })
+  expect(result.muscles.find((m) => m.id === 'triceps')?.count).toBe(0)
+})

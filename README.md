@@ -36,16 +36,14 @@ enabled for public visitors.
 ## Product tour
 
 - **Today:** resume an active workout or start the next session in the active
-  program.
+  program. The weekly card tracks a target of three workouts. One completed
+  workout with a working set keeps the streak going for the week.
 - **Workout:** compare prior performance, log/edit/delete sets, and swap exercises.
 - **Programs and library:** build reusable training templates, reorder sessions,
   edit targets, and manage custom exercises without losing history.
-- **History and stats:** review completed sessions, muscle-group volume, and
-  estimated one-rep-max trends, each labelled with what it does and does not
-  measure — an estimate is never presented as proof of recovery or fatigue, and
-  loads recorded different ways are never joined into one line.
-- **AI briefing** on Today uses synced workouts, check-ins, training notes
-  and the next programmed session. It shows when the workout data last synced.
+- **History and stats:** review completed sessions, 12 weeks of consistency,
+  a weekly heatmap of direct sets by muscle, and estimated one-rep-max trends.
+  The charts keep loads recorded with different measures separate.
 - **Coach and AI Memory:** chat over a bounded training context and explicitly
   approve every proposed data change. Both coaching surfaces are given the same
   dated, source-linked evidence guide

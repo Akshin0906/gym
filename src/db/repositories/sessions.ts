@@ -3,10 +3,8 @@ import { db } from '../schema'
 import { estimated1RMForLoad } from '../../lib/analytics'
 import {
   exerciseFrozenLoadFields,
-  isDumbbellCount,
   isLoadConvention,
   isSetKind,
-  resolveSetDumbbellCount,
   resolveSetLoadConvention,
   resolveSnapshotDumbbellCount,
   setKindOf,
@@ -652,41 +650,6 @@ export async function listSessionsDesc(): Promise<WorkoutSession[]> {
 
 export async function listAllSets(): Promise<LoggedSet[]> {
   return db.loggedSets.toArray()
-}
-
-// Read the rows and their original plans together: a concurrent backup restore
-// must not pair one dataset's logged sets with another dataset's plan.
-export async function readStatsSetHistory() {
-  return db.transaction('r', db.loggedSets, db.workoutSessions, async () => {
-    const sets = await listAllSets()
-    const sessionIds = new Set<string>()
-    for (const set of sets) {
-      if (!isLoadConvention(set.loadConvention) ||
-          (set.loadConvention === 'per_dumbbell' && !isDumbbellCount(set.dumbbellCount))) {
-        sessionIds.add(set.workoutSessionId)
-      }
-    }
-    if (!sessionIds.size) return { sets, volumeSets: sets }
-
-    const sessions = await db.workoutSessions.bulkGet([...sessionIds])
-    const plansBySession = new Map<string, Map<string, SessionExerciseSnapshot>>()
-    for (const session of sessions) {
-      if (session) {
-        plansBySession.set(session.id, new Map(session.exerciseSnapshot.map((plan) => [plan.exerciseId, plan])))
-      }
-    }
-    // These read-only projections feed the volume charts. Strength comparisons
-    // continue to use the original recorded set rows.
-    const volumeSets = sets.map((set) => {
-      const plan = plansBySession.get(set.workoutSessionId)?.get(set.exerciseId)
-      if (!plan) return set
-      const loadConvention = resolveSetLoadConvention(set, plan)
-      const dumbbellCount = resolveSetDumbbellCount(set, plan)
-      if (set.loadConvention === loadConvention && set.dumbbellCount === dumbbellCount) return set
-      return { ...set, loadConvention, dumbbellCount }
-    })
-    return { sets, volumeSets }
-  })
 }
 
 export async function getLastCompletedSessionForProgram(

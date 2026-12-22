@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import 'fake-indexeddb/auto'
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ExerciseDetailOverlay } from '../components/ExerciseDetailOverlay'
@@ -66,15 +67,17 @@ it('renders stats from stored workouts without network access', async () => {
   }
 })
 
-it('uses the same saved measurements for completed workouts and seven-day volume', async () => {
+it('keeps completed workout volume and removes the weekly total from Stats', async () => {
   const single = await loadWorkoutSummary('single')
   const pair = await loadWorkoutSummary('pair')
   expect(single.facts.volume.tonnage).toBe(300)
   expect(pair.facts.volume.tonnage).toBe(900)
 
   render(<MemoryRouter><StatsScreen /></MemoryRouter>)
-  const label = await screen.findByText('Volume', { exact: true })
-  expect(label.parentElement?.textContent).toContain('1,200')
+  await screen.findByRole('heading', { name: 'Muscle heatmap' })
+  expect(screen.queryByText('Volume')).toBeNull()
+  expect(screen.queryByText(/lb·reps/)).toBeNull()
+  expect(screen.getByText('3 direct sets')).toBeTruthy()
   const sets = screen.getByRole('table', { name: /Weekly working-set counts/ })
   const muscleRow = within(sets).getByRole('row', { name: /^Back / })
   expect(within(muscleRow).getByText('3')).toBeTruthy()
@@ -91,4 +94,18 @@ it('uses the previous workout’s saved count and the set’s own override for e
     </MemoryRouter>,
   )
   expect(await screen.findByText(/900 lb·reps/)).toBeTruthy()
+})
+
+it('lets the map and muscle list select the same exercise breakdown', async () => {
+  const user = userEvent.setup()
+  render(<MemoryRouter><StatsScreen /></MemoryRouter>)
+  const map = within(await screen.findByRole('region', { name: 'Muscle heatmap' }))
+  expect(map.getByText('My row')).toBeTruthy()
+  await user.click(map.getByRole('button', { name: 'Next muscle' }))
+  expect(map.queryByText('My row')).toBeNull()
+  await user.click(map.getByRole('button', { name: 'All muscles' }))
+  await user.click(map.getByRole('button', { name: /^Back/ }))
+  expect(map.getByText('My row')).toBeTruthy()
+  await user.click(map.getByRole('button', { name: 'Show map' }))
+  expect(map.getByText('3 direct sets')).toBeTruthy()
 })

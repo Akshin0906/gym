@@ -14,8 +14,9 @@ import { CloudSyncNotice } from '../components/CloudSyncNotice'
 import { ErrorAlert, LoadFailure } from '../components/Feedback'
 import { CoachLink, Header, SettingsLink } from '../components/Header'
 import { QuickAiNoteCard } from '../components/QuickAiNoteCard'
-import { RecommendationBanner } from '../components/RecommendationBanner'
 import { Muscle, sessionMuscle } from '../components/TrainingArt'
+import { useLocalDay } from '../lib/useLocalDay'
+import { WeeklyStreak } from '../components/TrainingProgress'
 import '../today.css'
 import { TodaySkeleton } from '../components/Skeleton'
 import { getExercisesByIds } from '../db/repositories/exercises'
@@ -67,6 +68,7 @@ async function loadPlan(
 }
 
 export function TodayScreen() {
+  const today = useLocalDay()
   const navigate = useNavigate()
   const { setActiveSession } = useActiveWorkout()
   const [state, setState] = useState<{
@@ -160,7 +162,7 @@ export function TodayScreen() {
       renderHeader={(deviceStatus) => (
         <Header
           title="Today"
-          subtitle={format(new Date(), 'EEEE, MMMM d')}
+          subtitle={format(today, 'EEEE, MMMM d')}
           right={
             <>
               {deviceStatus}
@@ -234,10 +236,12 @@ export function TodayScreen() {
           </div>
         )}
 
+        <WeeklyStreak key={today} />
+
         {state.sessions.length > 1 && (
-          <details className="today-sessions" open>
+          <details className="today-sessions">
             <summary>
-              Or pick a session <ChevronDown size={17} aria-hidden />
+              Or choose a session <ChevronDown size={17} aria-hidden />
             </summary>
             <ul className="card">
               {state.sessions.map((session) => (
@@ -273,7 +277,6 @@ export function TodayScreen() {
             <Plus size={18} aria-hidden /> Start empty workout
           </button>
         )}
-        <RecommendationBanner />
         <div className="card today-tools">
           <button
             type="button"

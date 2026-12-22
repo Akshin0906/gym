@@ -12,7 +12,7 @@ import {
   startOfWeek,
   subMonths,
 } from 'date-fns'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
 import { ErrorAlert } from '../components/Feedback'
 import { Header, SettingsLink } from '../components/Header'
@@ -22,24 +22,34 @@ import { deleteSession, listSessionsDesc } from '../db/repositories/sessions'
 import type { WorkoutSession } from '../db/types'
 import { relativeOrAbsolute } from '../lib/dates'
 import { useActiveWorkout } from '../store/activeWorkout'
+import { useLocalDay } from '../lib/useLocalDay'
+import { ConsistencyCalendar } from '../components/TrainingProgress'
+import { WEEK_OPTIONS, WEEKDAYS } from '../lib/trainingProgress'
 import '../planning.css'
 
-type View = 'list' | 'calendar'
+type View = 'list' | 'calendar' | 'consistency'
 
 export function HistoryScreen() {
   const [sessions, setSessions] = useState<WorkoutSession[] | null>(null)
-  const [view, setView] = useState<View>('list')
+  const today = useLocalDay()
+  const [params, setParams] = useSearchParams()
+  const selected = params.get('view')
+  const view = selected === 'calendar' || selected === 'consistency' ? selected : 'list'
+  function setView(next: View) {
+    setParams(next === 'list' ? {} : { view: next }, { replace: true })
+  }
   const [error, setError] = useState<string | null>(null)
   const { sessionId: activeSessionId, setActiveSession } = useActiveWorkout()
 
   useEffect(() => {
+    if (view === 'consistency' || sessions !== null) return
     void listSessionsDesc()
       .then(setSessions)
       .catch((caught) => {
         setError(caught instanceof Error ? caught.message : String(caught))
         setSessions([])
       })
-  }, [])
+  }, [view, sessions])
 
   const handleDelete = useCallback(
     async (id: string) => {
@@ -78,9 +88,18 @@ export function HistoryScreen() {
           >
             Calendar
           </button>
+          <button
+            type="button"
+            onClick={() => setView('consistency')}
+            aria-pressed={view === 'consistency'}
+          >
+            Consistency
+          </button>
         </div>
         {error && <ErrorAlert message={error} />}
-        {sessions === null ? (
+        {view === 'consistency' ? (
+          <ConsistencyCalendar key={today} />
+        ) : sessions === null ? (
           <HistoryListSkeleton />
         ) : sessions.length === 0 ? (
           <p className="card p-6 text-[var(--color-fg-dim)] text-center">
@@ -172,8 +191,8 @@ function CalendarView({ sessions }: { sessions: WorkoutSession[] }) {
   }, [sessions])
 
   const days = useMemo(() => {
-    const start = startOfWeek(startOfMonth(month), { weekStartsOn: 1 })
-    const end = endOfWeek(endOfMonth(month), { weekStartsOn: 1 })
+    const start = startOfWeek(startOfMonth(month), WEEK_OPTIONS)
+    const end = endOfWeek(endOfMonth(month), WEEK_OPTIONS)
     return eachDayOfInterval({ start, end })
   }, [month])
 
@@ -211,7 +230,7 @@ function CalendarView({ sessions }: { sessions: WorkoutSession[] }) {
         </div>
 
         <div className="grid grid-cols-7 text-center text-xs font-semibold text-[var(--color-fg-faint)] mb-2">
-          {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
+          {WEEKDAYS.map((d, i) => (
             <div key={i}>{d}</div>
           ))}
         </div>

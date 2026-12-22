@@ -14,7 +14,7 @@ A single-user Progressive Web App for logging hypertrophy training. Built to be 
 - Trains for hypertrophy / bodybuilding
 - Follows one structured program at a time, swaps programs every few months
 - Logs only working sets, only straight sets
-- Cares about: last session's numbers, weekly volume per muscle group, estimated 1RM trends
+- Cares about: last session's numbers, weekly sets per muscle group, estimated 1RM trends
 - Deprioritizes PR celebrations, plate math, supersets, warm-up tracking, Apple Health, and watch integration
 
 ## 3. Core user flow (the gym flow)
@@ -58,7 +58,10 @@ A single-user Progressive Web App for logging hypertrophy training. Built to be 
 - Chronological list of past sessions (calendar view + list view)
 - Per-exercise history: every set ever logged, sortable by date
 - Per-exercise estimated 1RM trend chart (using Epley formula: `weight × (1 + reps/30)`, ignore RPE for est. 1RM)
-- Weekly volume per muscle group chart (volume = sum of `weight × reps` per primary muscle group, per ISO week)
+- Weeks on Today, History, and Stats run from Sunday through Saturday.
+- Today shows a three-workout target and a streak of weeks with a completed working set.
+- History shows 12 weeks of training days or working sets with links to each day's sessions.
+- Stats shows direct sets on a muscle heatmap and splits direct and secondary sets in the weekly table.
 
 ### Data management
 - Export all data as JSON (single button → downloads file)
@@ -174,7 +177,7 @@ type MuscleGroup =
 7. **Programs** — list of programs, mark active, edit, clone, archive
 8. **Program Editor** — edit a program: add/reorder sessions, add/reorder exercises, set target sets/reps
 9. **Exercise Library** — list of all exercises, search, edit notes, add custom
-10. **Stats** — weekly volume per muscle group chart, est. 1RM trend across key lifts
+10. **Stats** — weekly sets per muscle group and heatmap, est. 1RM trend across key lifts
 11. **Settings** — export / import JSON, app info
 
 ## 8. Tech stack

@@ -3,6 +3,7 @@ import {
   getISOWeek,
   getISOWeekYear,
   startOfISOWeek,
+  startOfWeek,
   subWeeks,
 } from 'date-fns'
 import type {
@@ -424,7 +425,7 @@ export function buildWeeklySetCountsSplit(
   // credit, and counting it doubled every weekly figure for anyone who logs
   // warm-ups. A legacy row with no classification still counts as working,
   // which is the conservative reading every existing view already assumed.
-  options: { includeWarmups?: boolean } = {},
+  options: { includeWarmups?: boolean; weekStartsOn?: 0 | 1 } = {},
 ): WeeklySetCountRow[] {
   const buckets = new Map<
     string,
@@ -435,11 +436,15 @@ export function buildWeeklySetCountsSplit(
     const exercise = exercises.get(s.exerciseId)
     if (!exercise) continue
     if (!options.includeWarmups && setKindOf(s) !== 'working') continue
-    const key = `${getISOWeekYear(s.loggedAt)}-W${String(getISOWeek(s.loggedAt)).padStart(2, '0')}`
+    // Preserve ISO keys for existing reports. Calendar views use local Sundays.
+    const sunday = options.weekStartsOn === 0
+    const key = sunday
+      ? format(startOfWeek(s.loggedAt, { weekStartsOn: 0 }), 'yyyy-MM-dd')
+      : isoWeekKey(s.loggedAt)
     let bucket = buckets.get(key)
     if (!bucket) {
       bucket = {
-        weekStart: startOfISOWeek(s.loggedAt).getTime(),
+        weekStart: startOfWeek(s.loggedAt, { weekStartsOn: options.weekStartsOn ?? 1 }).getTime(),
         direct: {},
         secondary: {},
       }

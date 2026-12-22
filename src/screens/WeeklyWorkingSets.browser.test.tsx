@@ -8,7 +8,7 @@ import { StatsScreen } from './StatsScreen'
 
 afterEach(() => vi.useRealTimers())
 
-it('shows four contiguous weeks of working sets per muscle and keeps seven-day volume', async () => {
+it('shows four contiguous weeks of working sets per muscle and excludes warm-ups from the map', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-11-25T14:00:00'))
   const earlier = Date.parse('2026-11-04T12:00:00')
@@ -30,16 +30,14 @@ it('shows four contiguous weeks of working sets per muscle and keeps seven-day v
   render(<MemoryRouter><StatsScreen /></MemoryRouter>)
   const table = within(await screen.findByRole('table', { name: /weekly working-set counts/i }))
   expect(table.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
-    'Muscle', '11/2', '11/9', '11/16', '11/23',
+    'Muscle', '11/1', '11/8', '11/15', '11/22',
   ])
   const counts = (name: RegExp) => within(table.getByRole('row', { name }))
     .getAllByRole('cell').map((cell) => cell.textContent)
   expect(counts(/^Chest /)).toEqual(['1', '–', '–', '1'])
   expect(counts(/^Triceps /)).toEqual(['0 +1', '–', '–', '0 +1'])
-  // The warm-up still contributes to lifted volume, even though it earns no working set.
-  const summary = screen.getByRole('heading', { name: 'Last 7 days' }).closest('section')!
-  const volume = within(summary).getByText('Volume').parentElement!
-  expect(within(volume).getByText('720')).toBeTruthy()
+  expect(screen.getByText('1 direct set')).toBeTruthy()
+  expect(screen.queryByText('Volume')).toBeNull()
   expect(screen.queryByRole('heading', { name: /weekly volume/i })).toBeNull()
   expect(screen.queryByRole('table', { name: /weekly lifting volume/i })).toBeNull()
   expect(screen.queryByText('Total lifted')).toBeNull()
