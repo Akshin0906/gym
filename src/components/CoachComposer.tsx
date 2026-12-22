@@ -109,7 +109,7 @@ export function CoachComposer({
           onClick={() => void submit()}
           disabled={disabled || !text.trim()}
           aria-label="Send message"
-          className="w-11 h-11 shrink-0 rounded-full grid place-items-center bg-[var(--color-action)] text-white disabled:opacity-60"
+          className="w-11 h-11 shrink-0 rounded-full grid place-items-center bg-[var(--color-accent)] text-[var(--color-on-accent)] disabled:opacity-60"
         >
           <ArrowUp size={20} strokeWidth={2.5} />
         </button>

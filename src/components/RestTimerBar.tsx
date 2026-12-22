@@ -226,8 +226,8 @@ export function RestTimerBar({
       <div
         className="mx-auto max-w-md rounded-2xl px-3 py-2.5"
         style={{
-          background: flashing ? 'var(--color-action)' : 'var(--color-surface-2)',
-          color: flashing ? 'white' : 'var(--color-fg)',
+          background: flashing ? 'var(--color-accent)' : 'var(--color-surface-2)',
+          color: flashing ? 'var(--color-on-accent)' : 'var(--color-fg)',
           border: flashing
             ? '1px solid var(--color-accent)'
             : '1px solid var(--color-border)',
@@ -262,7 +262,7 @@ export function RestTimerBar({
                 className="h-1 rounded mt-1 overflow-hidden"
                 style={{
                   background: flashing
-                    ? '#ffffff40'
+                    ? 'oklch(0.2 0.04 50 / 0.25)'
                     : 'oklch(0 0 0 / 0.4)',
                 }}
               >
@@ -271,7 +271,7 @@ export function RestTimerBar({
                   style={{
                     width: `${pct}%`,
                     background: flashing
-                      ? 'white'
+                      ? 'currentColor'
                       : 'var(--color-accent)',
                     transition: 'width 200ms linear',
                   }}
@@ -285,7 +285,6 @@ export function RestTimerBar({
               onClick={dismissFlash}
               aria-label="Dismiss"
               className="shrink-0 p-1.5"
-              style={{ color: 'white' }}
             >
               <X size={16} strokeWidth={2.5} />
             </button>

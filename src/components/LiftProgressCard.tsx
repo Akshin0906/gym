@@ -11,7 +11,7 @@ import { AccessibleDialog } from './AccessibleDialog'
 import { ExerciseArt } from './TrainingArt'
 
 const PREFERRED_LIFT = 'workout-tracker:stats:lift'
-const COLORS = ['var(--color-accent)', '#ff756c', '#34d399', '#a78bfa', '#f472b6', '#fbbf24', '#22d3ee', '#fb923c']
+const COLORS = ['var(--color-accent)', '#ff756c', '#34d399', '#a78bfa', '#f472b6', '#fbbf24', '#22d3ee', '#a3e635']
 
 function preferredLift() {
   try {
@@ -187,8 +187,8 @@ function TrendChart({ selected }: { selected: LiftProgress[] }) {
           <AreaChart data={rows} margin={{ top: 9, right: 0, bottom: 0, left: 6 }}>
             <defs>
               <linearGradient id={chartGradient} x1="0" x2="0" y1="0" y2="1">
-                <stop stopColor="#2091ff" stopOpacity={0.45} />
-                <stop offset="1" stopColor="#1a82ff" stopOpacity={0.025} />
+                <stop stopColor={COLORS[0]} stopOpacity={0.45} />
+                <stop offset="1" stopColor={COLORS[0]} stopOpacity={0.025} />
               </linearGradient>
             </defs>
             <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 3" />

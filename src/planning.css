@@ -81,8 +81,8 @@ a.planning-row:focus-visible, .planning-group button:focus-visible {
   padding: 8px 14px;
 }
 .library-filters button[aria-pressed=true] span, .history-days button[aria-pressed=true] span {
-  color: white;
-  background: var(--color-action);
+  color: var(--color-on-accent);
+  background: var(--color-accent);
 }
 
 .program-link { padding: 17px; font-size: 17px }
@@ -234,7 +234,7 @@ li:nth-child(even) .program-icon[data-status=available] { color: #ffc352; backgr
   font-weight: 550;
   font-size: 14px;
 }
-.picker-muscle[aria-pressed=true] { background: var(--color-action); color: white }
+.picker-muscle[aria-pressed=true] { background: var(--color-accent); color: var(--color-on-accent) }
 
 .program-name, .session-rename, .program-exercise-name {
   display: flex;

@@ -12,10 +12,10 @@
   --color-fg: #f6f6fa;
   --color-fg-dim: #c5c5ce;
   --color-fg-faint: #adadb7;
-  --color-accent: #55acff;
-  --color-action: #0969d8;
-  --color-accent-strong: #075dbd;
-  --color-accent-soft: #153357;
+  --color-accent: oklch(0.74 0.18 50);
+  --color-on-accent: oklch(0.2 0.04 50);
+  --color-accent-strong: oklch(0.66 0.21 45);
+  --color-accent-soft: oklch(0.3 0.08 50);
 }
 
 :root {
@@ -108,8 +108,8 @@ select {
     transition: background 120ms, transform 80ms;
   }
   .btn-primary {
-    background: var(--color-action);
-    color: white;
+    background: var(--color-accent);
+    color: var(--color-on-accent);
     font-weight: 600;
     border-radius: 999px;
     padding: 11px 16px;
@@ -144,7 +144,7 @@ select {
   }
   :is(.field, .field-inset):focus {
     border-color: var(--color-accent);
-    box-shadow: 0 0 0 3px #55acff30;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
   }
 }
 
@@ -261,9 +261,9 @@ main:has(~ .rest-minibar) { --timer-offset: 76px; }
   border-radius: 999px;
 }
 .app-tabs a[aria-current] {
-  --inverse: #3a3a40;
-  color: #65b6ff;
-  background: #ffffff16;
+  --inverse: var(--color-accent-soft);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
 }
 @media (max-width: 360px) {
   .app-tabs a { font-size: 10px; }

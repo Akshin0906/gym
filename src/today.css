@@ -107,8 +107,8 @@
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  color: white;
-  background: var(--color-action);
+  color: var(--color-on-accent);
+  background: var(--color-accent);
 }
 .today-play svg { margin-left: 2px; }
 .today-icon {

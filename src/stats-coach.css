@@ -212,8 +212,8 @@
   align-self: flex-end;
   max-width: 82%;
   border-radius: 21px 21px 5px 21px;
-  background: var(--color-action);
-  color: white;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 
 .coach-actions {
