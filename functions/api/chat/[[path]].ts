@@ -888,7 +888,7 @@ export function trustedActionStateHashForPlan(
     throw new ApiError(
       409,
       'ai_memory_paused',
-      'Resume AI Memory before saving a Coach note',
+      'Turn on memory in Coach Profile before saving a Coach note',
     )
   }
   return hash

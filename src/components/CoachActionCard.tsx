@@ -199,7 +199,7 @@ function appliedActionPresentation(
         title: 'Note saved for future Insights',
         summary: `“${action.body}”`,
         impact: null,
-        applyLabel: 'Save to AI Memory',
+        applyLabel: 'Save note',
         appliedLabel: 'Saved',
         danger: false,
       }
@@ -372,7 +372,7 @@ function singleActionPresentation(
         title: 'Save note for future Insights',
         summary: `“${action.body}”`,
         impact: null,
-        applyLabel: 'Save to AI Memory',
+        applyLabel: 'Save note',
         appliedLabel: 'Saved',
         danger: false,
       }

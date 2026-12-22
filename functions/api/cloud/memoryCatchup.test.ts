@@ -43,7 +43,7 @@ afterEach(() => sql.close())
 
 function send(revision = 0, snapshot = 99, secret = 'test') {
   return onRequest({
-    env: { WORKOUT_DB: db, CLOUD_AUTOMATION_SECRET: 'test' },
+    env: { WORKOUT_DB: db, CLOUD_AUTOMATION_SECRET: 'test', ENABLE_LEGACY_DAILY_AUTOMATION: 'true' },
     params: { path: ['memory', 'catch-up'] },
     request: new Request('https://gym.test/api/cloud/memory/catch-up', {
       method: 'PUT',

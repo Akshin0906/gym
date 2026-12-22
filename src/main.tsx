@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import { App } from './App'
 import { seedIfEmpty } from './db/seed'
-import { installCloudBriefingRefresh } from './lib/cloud'
+import { installCloudSync } from './lib/cloud'
 import { autoRequestPersist, clearRetiredLocalState } from './lib/storage'
 import './index.css'
 
@@ -38,5 +38,5 @@ void (async () => {
       <App />
     </StrictMode>,
   )
-  installCloudBriefingRefresh()
+  installCloudSync()
 })()

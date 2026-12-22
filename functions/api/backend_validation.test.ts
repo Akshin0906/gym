@@ -2931,6 +2931,25 @@ describe('Coach snapshot reservation fence', () => {
   })
 })
 
+describe('archived daily automation', () => {
+  it.each(['memory', 'memory/catch-up', 'briefing/2026-08-01', 'publish/2026-08-01'])(
+    'blocks authorized legacy writes to %s before accessing storage', async path => {
+      const response = await cloudOnRequest({
+        request: automationRequest(path, {}),
+        env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: failDb },
+        params: { path: path.split('/') },
+      })
+      expect(response.status).toBe(410)
+      expect(await response.json()).toEqual({ error: 'daily_automation_retired' })
+    },
+  )
+})
+
+// Preserve coverage for the explicit legacy rollback path.
+function legacyCloudRequest(ctx: Parameters<typeof cloudOnRequest>[0]) {
+  return cloudOnRequest({ ...ctx, env: { ...ctx.env, ENABLE_LEGACY_DAILY_AUTOMATION: 'true' } })
+}
+
 describe('briefing validation', () => {
   it('recognizes real Gregorian calendar dates', () => {
     expect(isCalendarDate('2024-02-29')).toBe(true)
@@ -2978,7 +2997,7 @@ describe('briefing validation', () => {
   it('accepts a training-only briefing on the direct upload path', async () => {
     const db = new RecordingDb()
     const briefing = atomicPublishPayload().briefing as Record<string, unknown>
-    const response = await cloudOnRequest({
+    const response = await legacyCloudRequest({
       request: automationRequest('briefing/2026-08-01', briefing),
       env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: db },
       params: { path: ['briefing', '2026-08-01'] },
@@ -3015,7 +3034,7 @@ describe('briefing validation', () => {
       }),
     }
     db.briefings.set('2026-08-01', row)
-    const response = await cloudOnRequest({
+    const response = await legacyCloudRequest({
       request: new Request(`https://gym.test/api/cloud/briefing/${path}`, {
         headers: { 'X-Cloud-Automation-Secret': 'test-secret' },
       }),
@@ -3038,7 +3057,7 @@ describe('briefing validation', () => {
   })
 
   it('rejects impossible dates and array request objects before D1', async () => {
-    const invalidDate = await cloudOnRequest({
+    const invalidDate = await legacyCloudRequest({
       request: automationRequest('briefing/2026-13-40', {}),
       env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: failDb },
       params: { path: ['briefing', '2026-13-40'] },
@@ -3046,7 +3065,7 @@ describe('briefing validation', () => {
     expect(invalidDate.status).toBe(400)
     expect(await invalidDate.json()).toEqual({ error: 'invalid_date' })
 
-    const arrayBody = await cloudOnRequest({
+    const arrayBody = await legacyCloudRequest({
       request: automationRequest('briefing/2026-08-01', []),
       env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: failDb },
       params: { path: ['briefing', '2026-08-01'] },
@@ -3083,7 +3102,7 @@ describe('memory validation', () => {
       updated_at: 4,
       snapshot_updated_at: 5,
     })
-    const response = await cloudOnRequest({
+    const response = await legacyCloudRequest({
       request: new Request('https://gym.test/api/cloud/memory', {
         headers: { 'X-Cloud-Automation-Secret': 'test-secret' },
       }),
@@ -3173,7 +3192,7 @@ describe('memory validation', () => {
 
   it('rejects array and empty envelopes before D1', async () => {
     for (const payload of [[], {}]) {
-      const response = await cloudOnRequest({
+      const response = await legacyCloudRequest({
         request: automationRequest('memory', payload),
         env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: failDb },
         params: { path: 'memory' },
@@ -3185,7 +3204,7 @@ describe('memory validation', () => {
 
   it('advances the memory revision in the same batch as a legacy mutation', async () => {
     const db = new AtomicPublishDb()
-    const response = await cloudOnRequest({
+    const response = await legacyCloudRequest({
       request: automationRequest('memory', { items: [] }),
       env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: db },
       params: { path: 'memory' },
@@ -3210,7 +3229,7 @@ describe('atomic briefing publish', () => {
       ouraRecovery: 'Recovery metrics are suppressed by symptoms.',
     }
     briefing.inputSummary = { recoveryStatus: 'fresh' }
-    const publish = () => cloudOnRequest({
+    const publish = () => legacyCloudRequest({
       request: automationRequest('publish/2026-08-01', payload),
       env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: db },
       params: { path: ['publish', '2026-08-01'] },
@@ -3238,7 +3257,7 @@ describe('atomic briefing publish', () => {
 
   it('accepts rest and stores memory plus briefing in one batch', async () => {
     const db = new AtomicPublishDb()
-    const response = await cloudOnRequest({
+    const response = await legacyCloudRequest({
       request: automationRequest(
         'publish/2026-08-01',
         atomicPublishPayload(),
@@ -3277,7 +3296,7 @@ describe('atomic briefing publish', () => {
       params: { path: ['publish', '2026-08-01'] },
     }
 
-    const first = await cloudOnRequest({
+    const first = await legacyCloudRequest({
       request: automationRequest('publish/2026-08-01', payload),
       ...context,
     })
@@ -3285,7 +3304,7 @@ describe('atomic briefing publish', () => {
     const firstBody = await first.json()
     const writesAfterFirstPublish = [...db.writes]
 
-    const replay = await cloudOnRequest({
+    const replay = await legacyCloudRequest({
       request: automationRequest('publish/2026-08-01', payload),
       ...context,
     })
@@ -3304,13 +3323,13 @@ describe('atomic briefing publish', () => {
       env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: db },
       params: { path: ['publish', '2026-08-01'] },
     }
-    const first = await cloudOnRequest({
+    const first = await legacyCloudRequest({
       request: automationRequest('publish/2026-08-01', payload),
       ...context,
     })
     const firstBody = await first.json()
 
-    const memoryPut = await cloudOnRequest({
+    const memoryPut = await legacyCloudRequest({
       request: automationRequest('memory', { items: [] }),
       env: context.env,
       params: { path: 'memory' },
@@ -3318,7 +3337,7 @@ describe('atomic briefing publish', () => {
     expect(memoryPut.status).toBe(200)
     expect(db.revision).toBe(2)
 
-    const replay = await cloudOnRequest({
+    const replay = await legacyCloudRequest({
       request: automationRequest('publish/2026-08-01', payload),
       ...context,
     })
@@ -3339,14 +3358,14 @@ describe('atomic briefing publish', () => {
       params: { path: ['publish', '2026-08-01'] },
     }
 
-    const first = await cloudOnRequest({
+    const first = await legacyCloudRequest({
       request: automationRequest('publish/2026-08-01', firstPayload),
       ...context,
     })
     expect(first.status).toBe(200)
     const writesAfterFirstPublish = [...db.writes]
 
-    const conflict = await cloudOnRequest({
+    const conflict = await legacyCloudRequest({
       request: automationRequest('publish/2026-08-01', conflictingPayload),
       ...context,
     })
@@ -3364,7 +3383,7 @@ describe('atomic briefing publish', () => {
       env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: db },
       params: { path: ['publish', '2026-08-01'] },
     }
-    const response = await cloudOnRequest({
+    const response = await legacyCloudRequest({
       request: automationRequest('publish/2026-08-01', payload),
       ...context,
     })
@@ -3379,7 +3398,7 @@ describe('atomic briefing publish', () => {
     expect(db.publishToken).toBe('newer-publish')
     expect(db.revision).toBe(2)
 
-    const replay = await cloudOnRequest({
+    const replay = await legacyCloudRequest({
       request: automationRequest('publish/2026-08-01', payload),
       ...context,
     })
@@ -3390,7 +3409,7 @@ describe('atomic briefing publish', () => {
 
   it('returns the committed result when an identical request wins the CAS race', async () => {
     const db = new ConcurrentReplayDb()
-    const response = await cloudOnRequest({
+    const response = await legacyCloudRequest({
       request: automationRequest(
         'publish/2026-08-01',
         atomicPublishPayload(),
@@ -3418,7 +3437,7 @@ describe('atomic briefing publish', () => {
     oversizedId.publishId = 'x'.repeat(201)
 
     for (const payload of [malformedMemory, oversizedId]) {
-      const response = await cloudOnRequest({
+      const response = await legacyCloudRequest({
         request: automationRequest('publish/2026-08-01', payload),
         env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: failDb },
         params: { path: ['publish', '2026-08-01'] },
@@ -3437,7 +3456,7 @@ describe('atomic briefing publish', () => {
     ]
 
     for (const payload of mismatches) {
-      const response = await cloudOnRequest({
+      const response = await legacyCloudRequest({
         request: automationRequest('publish/2026-08-01', payload),
         env: { CLOUD_AUTOMATION_SECRET: 'test-secret', WORKOUT_DB: failDb },
         params: { path: ['publish', '2026-08-01'] },
@@ -3451,7 +3470,7 @@ describe('atomic briefing publish', () => {
 
   it('makes zero writes when the cloud snapshot is stale', async () => {
     const db = new AtomicPublishDb(6, 0)
-    const response = await cloudOnRequest({
+    const response = await legacyCloudRequest({
       request: automationRequest(
         'publish/2026-08-01',
         atomicPublishPayload(),
@@ -3472,7 +3491,7 @@ describe('atomic briefing publish', () => {
 
   it('makes zero writes when the memory revision is stale', async () => {
     const db = new AtomicPublishDb(5, 1)
-    const response = await cloudOnRequest({
+    const response = await legacyCloudRequest({
       request: automationRequest(
         'publish/2026-08-01',
         atomicPublishPayload(),

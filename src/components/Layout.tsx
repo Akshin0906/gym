@@ -111,7 +111,7 @@ function routeTitle(pathname: string): string {
   if (pathname.startsWith('/history/')) return 'Workout details'
   if (pathname === '/history') return 'Workout history'
   if (pathname === '/stats') return 'Stats'
-  if (pathname === '/settings/ai-memory') return 'AI Memory'
+  if (pathname === '/settings/coach-profile' || pathname === '/settings/ai-memory') return 'Coach Profile'
   if (pathname === '/settings') return 'Settings'
   if (pathname === '/coach') return 'Coach'
   if (pathname === '/workout') return 'Workout in progress'

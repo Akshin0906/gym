@@ -1,9 +1,8 @@
 import { db } from '../db/schema'
+import { COACH_NOTE_LIMIT, listAiNotesDesc } from '../db/repositories/aiMemory'
 import type {
   AiMemorySettings,
-  AiMemorySummary,
   AiNote,
-  DailyBriefing,
   DumbbellCount,
   Exercise,
   LoadConvention,
@@ -20,8 +19,7 @@ import type {
   WorkoutSession,
 } from '../db/types'
 import type { CoachActionStateHashes } from './chatTypes'
-import { sanitizeBriefingSections } from './briefingFields'
-import { exerciseHistory, workoutPerformance } from './coachHistory'
+import { exerciseHistory, workoutPerformance, trainingSummary } from './coachHistory'
 import { cleanProfile, type AthleteProfile } from './athleteProfile'
 import { STREAK_MIN_WORKOUTS, WEEK_GOAL, trainingProgress } from './trainingProgress'
 
@@ -65,7 +63,7 @@ interface CoachContextPlannedExercise {
 
 export interface CoachLiveContext {
   generatedAt: number
-  athleteProfile: (AthleteProfile & { weeklyWorkoutGoal: number }) | null
+  athleteProfile: (AthleteProfile & { weeklyWorkoutGoal: number; additionalDetails?: string }) | null
   trainingWeek: {
     startsOn: 'Sunday'
     timeZone: string
@@ -121,21 +119,11 @@ export interface CoachLiveContext {
       sets: CoachContextSet[]
     }>
   }>
-  latestBriefing: null | Pick<
-    DailyBriefing,
-    'briefingDate' | 'headline' | 'mode' | 'sections' | 'model'
-  >
+  trainingSummary: ReturnType<typeof trainingSummary>
   memory: {
-    currentContext: string
     paused: boolean
     recentNotes: Array<Pick<AiNote, 'id' | 'body' | 'createdAt' | 'updatedAt'>>
-    recentSummaries: Array<
-      Pick<
-        AiMemorySummary,
-        'id' | 'periodType' | 'periodStartAt' | 'periodEndAt' | 'bullets'
-      >
-    >
-  } | null
+  }
 }
 
 interface ContextRows {
@@ -146,10 +134,8 @@ interface ContextRows {
   inProgress: WorkoutSession[]
   completed: WorkoutSession[]
   relevantSets: LoggedSet[]
-  latestBriefing: DailyBriefing | undefined
   memorySettings: AiMemorySettings | undefined
   notes: AiNote[]
-  summaries: AiMemorySummary[]
 }
 
 export interface ProgramActionStateRows {
@@ -385,10 +371,8 @@ async function readContextRows(): Promise<ContextRows> {
       templateExercises,
       sessions,
       relevantSets,
-      latestBriefing,
       memorySettings,
       notes,
-      summaries,
     ] = await Promise.all([
       db.exercises.toArray(),
       db.programs.toArray(),
@@ -396,10 +380,8 @@ async function readContextRows(): Promise<ContextRows> {
       db.templateExercises.toArray(),
       db.workoutSessions.orderBy('startedAt').reverse().toArray(),
       db.loggedSets.toArray(),
-      db.dailyBriefings.orderBy('createdAt').last(),
       db.aiMemorySettings.get('default'),
-      db.aiNotes.orderBy('createdAt').reverse().limit(20).toArray(),
-      db.aiMemorySummaries.orderBy('periodEndAt').reverse().limit(12).toArray(),
+      listAiNotesDesc(COACH_NOTE_LIMIT),
     ])
 
     return {
@@ -410,10 +392,8 @@ async function readContextRows(): Promise<ContextRows> {
       inProgress: sessions.filter(s => s.completedAt === null),
       completed: sessions.filter(s => s.completedAt !== null),
       relevantSets,
-      latestBriefing,
       memorySettings,
       notes,
-      summaries,
     }
   })
 }
@@ -496,6 +476,8 @@ export async function buildLiveCoachContext(
     generatedAt: now.getTime(),
     athleteProfile: rows.memorySettings?.paused ? null : {
       ...cleanProfile(rows.memorySettings?.athleteProfile),
+      ...(rows.memorySettings?.currentContext.trim()
+        ? { additionalDetails: rows.memorySettings.currentContext.trim() } : {}),
       weeklyWorkoutGoal: WEEK_GOAL,
     },
     trainingWeek: {
@@ -584,42 +566,12 @@ export async function buildLiveCoachContext(
         })),
       }
     }),
-    latestBriefing: rows.latestBriefing
-      ? {
-          briefingDate: rows.latestBriefing.briefingDate,
-          headline: rows.latestBriefing.headline,
-          mode: rows.latestBriefing.mode,
-          sections: sanitizeBriefingSections(rows.latestBriefing.sections),
-          model: rows.latestBriefing.model,
-        }
-      : null,
-    memory: rows.memorySettings
-      ? {
-          currentContext: rows.memorySettings.paused
-            ? ''
-            : rows.memorySettings.currentContext,
-          paused: rows.memorySettings.paused,
-          recentNotes: rows.memorySettings.paused
-            ? []
-            : rows.notes.map(({ id, body, createdAt, updatedAt }) => ({
-                id,
-                body,
-                createdAt,
-                updatedAt,
-              })),
-          recentSummaries: rows.memorySettings.paused
-            ? []
-            : rows.summaries.map(
-                ({ id, periodType, periodStartAt, periodEndAt, bullets }) => ({
-                  id,
-                  periodType,
-                  periodStartAt,
-                  periodEndAt,
-                  bullets,
-                }),
-              ),
-        }
-      : null,
+    trainingSummary: trainingSummary(progress.days, rows.completed),
+    memory: {
+      paused: rows.memorySettings?.paused ?? false,
+      recentNotes: rows.memorySettings?.paused ? [] : rows.notes.map(({ id, body, createdAt, updatedAt }) =>
+        ({ id, body, createdAt, updatedAt })),
+    },
   }
 
   // Keep room under the relay's 512 KiB limit. Never truncate a set or send

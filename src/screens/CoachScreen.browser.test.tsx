@@ -51,7 +51,7 @@ it('shows a saved action’s sync failure and retries its receipt after reopenin
     .mockResolvedValue({ updatedAt: 123 })
 
   const view = render(<MemoryRouter><CoachScreen /></MemoryRouter>)
-  fireEvent.click(await screen.findByRole('button', { name: 'Save to AI Memory' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Save note' }))
   expect(await screen.findByText('The connection was interrupted.')).toBeTruthy()
   expect(await db.aiNotes.count()).toBe(1)
   view.unmount()

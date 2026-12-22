@@ -63,9 +63,9 @@ const SettingsScreen = lazy(() =>
     default: m.SettingsScreen,
   })),
 )
-const AiMemoryScreen = lazy(() =>
-  import('./screens/AiMemoryScreen').then((m) => ({
-    default: m.AiMemoryScreen,
+const CoachProfileScreen = lazy(() =>
+  import('./screens/CoachProfileScreen').then((m) => ({
+    default: m.CoachProfileScreen,
   })),
 )
 const CoachScreen = lazy(() =>
@@ -111,7 +111,8 @@ const router = createBrowserRouter([
       { path: '/history/:sessionId', element: <SessionDetailScreen /> },
       { path: '/stats', element: <StatsScreen /> },
       { path: '/settings', element: <SettingsScreen /> },
-      { path: '/settings/ai-memory', element: <AiMemoryScreen /> },
+      { path: '/settings/coach-profile', element: <CoachProfileScreen /> },
+      { path: '/settings/ai-memory', element: <CoachProfileScreen /> },
       { path: '/coach', element: <CoachScreen /> },
       { path: '/workout', element: <ActiveWorkoutScreen /> },
       { path: '/preview/:templateId', element: <SessionPreviewScreen /> },

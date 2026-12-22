@@ -1,3 +1,5 @@
+import { format } from 'date-fns'
+import { WEEKDAYS, type trainingProgress } from './trainingProgress'
 import type { LoggedSet, SessionExerciseSnapshot, WorkoutSession } from '../db/types'
 import { repAttainment, resolveRepTarget, setKindOf } from './measurement'
 
@@ -100,4 +102,36 @@ export function exerciseHistory(
     setColumns: ['weightLbs', 'reps', 'rpe', 'loadConvention', 'dumbbellCount', 'setKind'],
     groups: [...selected.values()],
   }
+}
+
+function averageScore(scores: (number | null | undefined)[]) {
+  const recorded = scores.filter(score => score != null)
+  return {
+    samples: recorded.length,
+    mean: recorded.length
+      ? Number((recorded.reduce((sum, score) => sum + score, 0) / recorded.length).toFixed(1))
+      : null,
+  }
+}
+
+// Reuse Today’s local calendar and qualifying sets, including the partial week.
+// No generated text, stored rollups or extra writes to invalidate on log edits.
+export function trainingSummary(
+  days: ReturnType<typeof trainingProgress>['days'],
+  sessions: Pick<WorkoutSession, 'id' | 'preWorkoutCheckIn' | 'postWorkoutFeedback'>[],
+) {
+  const byId = new Map(sessions.map(session => [session.id, session]))
+  const weeks = []
+  for (let i = 0; i < days.length; i += WEEKDAYS.length) {
+    const week = days.slice(i, i + WEEKDAYS.length)
+    const workouts = week.flatMap(day => day.workouts.map(workout => byId.get(workout.id)))
+    weeks.push({
+      weekStarting: format(week[0].date, 'yyyy-MM-dd'),
+      workouts: workouts.length,
+      nonWarmupSets: week.reduce((sum, day) => sum + day.sets, 0),
+      recovery: averageScore(workouts.map(w => w?.preWorkoutCheckIn?.perceivedRecovery)),
+      sessionRpe: averageScore(workouts.map(w => w?.postWorkoutFeedback?.sessionRpe)),
+    })
+  }
+  return weeks
 }

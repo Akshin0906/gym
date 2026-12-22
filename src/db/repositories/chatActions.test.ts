@@ -1665,7 +1665,7 @@ describe('stored Coach action receipts', () => {
       changes: [
         {
           type: 'save_ai_note' as const,
-          label: 'Saved a note for AI Insights',
+          label: 'Saved a Coach note',
           entityId: 'note-1',
         },
       ],
@@ -1752,7 +1752,7 @@ describe('AI-memory Coach actions', () => {
     )
     expect(first.changes[0]).toMatchObject({
       type: 'save_ai_note',
-      label: 'Saved a note for AI Insights',
+      label: 'Saved a Coach note',
     })
     expect(first.syncPending).toBe(true)
     expect(replay.replayed).toBe(true)
@@ -1791,7 +1791,7 @@ describe('AI-memory Coach actions', () => {
         currentStateHash: HASH,
         currentActionStateHashes: actionStateHashes(),
       }),
-    ).rejects.toThrow('Resume AI memory')
+    ).rejects.toThrow('Turn on memory')
     expect(await db.aiNotes.count()).toBe(0)
     expect(
       await db.chatActionReceipts.get('proposal-paused-memory'),

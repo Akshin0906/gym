@@ -18,7 +18,7 @@ import {
 import {
   getCloudSyncStatus,
   hasPendingCloudSnapshotSync,
-  installCloudBriefingRefresh,
+  installCloudSync,
   recoverCloudSnapshot,
   unpairCloudDevice,
   uploadCloudSnapshot,
@@ -504,7 +504,7 @@ describe('cloud snapshot version CAS', () => {
       removeEventListener: vi.fn(),
     })
 
-    installCloudBriefingRefresh()
+    installCloudSync()
 
     expect(addDocumentListener).toHaveBeenCalledWith(
       'visibilitychange',

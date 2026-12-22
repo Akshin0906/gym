@@ -506,7 +506,7 @@ describe('export/import round-trip', () => {
     await db.dailyBriefings.add(legacy)
     expect(await getLatestDailyBriefing()).toEqual(current)
     const { context } = await buildLiveCoachContext()
-    expect(context.latestBriefing?.sections).toEqual(current.sections)
+    expect(context).not.toHaveProperty('latestBriefing')
 
     const payload = await buildExportPayload()
     expect(payload.data.dailyBriefings).toEqual([current])

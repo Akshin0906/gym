@@ -3,7 +3,8 @@ import { beforeEach, expect, it } from 'vitest'
 import { db } from '../db/schema'
 import type { LoggedSet, WorkoutSession } from '../db/types'
 import { buildLiveCoachContext } from './chatContext'
-import { exerciseHistory, workoutPerformance } from './coachHistory'
+import { trainingProgress } from './trainingProgress'
+import { exerciseHistory, trainingSummary, workoutPerformance } from './coachHistory'
 import { buildExportPayloadAtRevision, validatePayload } from '../db/repositories/exportImport'
 import { mergeCodexCloudMemory, pauseAiMemory, saveAthleteProfile } from '../db/repositories/aiMemory'
 
@@ -79,4 +80,44 @@ it('saves the profile with synced settings, preserves it on cloud merge and hide
   expect((await buildLiveCoachContext()).context.athleteProfile).toBeNull()
   settings.athleteProfile = { goals: 'a'.repeat(401) }
   expect(() => validatePayload(payload)).toThrow()
+})
+
+it('recalculates Sunday-based trends after edits, preserving zero ratings and skipped check-ins', () => {
+  const now = new Date(2026, 2, 11)
+  const workout = (id: string, day: number): WorkoutSession => ({
+    ...session, id, startedAt: new Date(2026, 2, day, 7).getTime(), completedAt: new Date(2026, 2, day, 8).getTime(),
+  })
+  const sessions: WorkoutSession[] = [
+    workout('sat', 7), workout('sun', 8), workout('mon', 9), workout('tue', 10),
+    { ...workout('live', 10), completedAt: null }, workout('future', 12), workout('warmup', 10),
+  ]
+  sessions[1].preWorkoutCheckIn = { version: 1, perceivedRecovery: 0, recordedAt: 1 }
+  sessions[2].preWorkoutCheckIn = { version: 1, perceivedRecovery: 7, recordedAt: 2 }
+  sessions[3].preWorkoutCheckIn = { version: 1, perceivedRecovery: null, recordedAt: 3 }
+  const efforts = [8, 9, 7] as const
+  efforts.forEach((sessionRpe, i) => {
+    sessions[i + 1].postWorkoutFeedback = { version: 2, sessionRpe, performance: 4, painImpact: 'none' }
+  })
+  const sets = sessions.map(s => ({ ...logged, workoutSessionId: s.id }))
+  sets[6].setKind = 'warmup'
+  const summary = () => trainingSummary(trainingProgress(sessions, sets, now).days, sessions)
+  const weeks = summary()
+  expect(weeks).toHaveLength(12)
+  expect(weeks.at(-2)).toMatchObject({ workouts: 1, recovery: { samples: 0, mean: null } })
+  expect(weeks.at(-1)).toEqual({
+    weekStarting: '2026-03-08', workouts: 3, nonWarmupSets: 3,
+    recovery: { samples: 2, mean: 3.5 }, sessionRpe: { samples: 3, mean: 8 },
+  })
+  sets[2].setKind = 'warmup'
+  expect(summary().at(-1)?.recovery).toEqual({ samples: 1, mean: 0 })
+})
+
+it('sends recently edited notes from restored data even without a settings row', async () => {
+  await db.aiNotes.bulkAdd(Array.from({ length: 21 }, (_, i) => ({
+    id: String(i), body: 'Reminder', createdAt: i, updatedAt: i === 0 ? 99 : i,
+  })))
+  const { context } = await buildLiveCoachContext()
+  expect(context.memory.recentNotes).toHaveLength(20)
+  expect(context.memory.recentNotes[0].id).toEqual('0')
+  expect(await db.aiNotes.count()).toBe(21)
 })

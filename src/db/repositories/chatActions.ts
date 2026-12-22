@@ -506,7 +506,7 @@ function validateScope(plan: CoachActionPlan): void {
   if (plan.scope === 'ai_memory') {
     if (plan.actions.length !== 1 || plan.actions[0]?.type !== 'save_ai_note') {
       throw new CoachActionValidationError(
-        'An AI-memory plan must save exactly one note',
+        'A Coach note proposal must save exactly one note',
       )
     }
     return
@@ -1521,7 +1521,7 @@ export async function applyCoachActionPlan(args: {
             const noteId = await addAiNote(action.body)
             result.changes.push({
               type: action.type,
-              label: 'Saved a note for AI Insights',
+              label: 'Saved a Coach note',
               entityId: noteId,
             })
             break

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
   AlertCircle,
-  Brain,
+  UserRound,
   CheckCircle2,
   ChevronRight,
   Cloud,
@@ -16,7 +16,6 @@ import {
 import { ErrorAlert, Toast, type ToastNotice } from '../components/Feedback'
 import { AccessibleDialog } from '../components/AccessibleDialog'
 import { Header } from '../components/Header'
-import { ensureAiMemorySettings } from '../db/repositories/aiMemory'
 import {
   MAX_IMPORT_BYTES,
   MAX_IMPORT_SIZE_LABEL,
@@ -28,7 +27,6 @@ import { ReleaseSection } from '../components/ReleaseSection'
 import {
   cancelCloudSnapshotRestore,
   downloadCloudRestoreBackup,
-  fetchCloudUpdates,
   getCloudAuthStatus,
   getCloudSyncStatus,
   isCloudConfigured,
@@ -76,7 +74,7 @@ export function SettingsScreen() {
       downloadExport(payload)
       const c = payload.data
       showToast(
-        `Exported ${c.exercises.length} exercises, ${c.workoutSessions.length} sessions, ${c.loggedSets.length} sets, ${c.aiNotes.length} AI notes, ${c.aiMemorySummaries.length} summaries.`,
+        `Exported ${c.exercises.length} exercises, ${c.workoutSessions.length} sessions, ${c.loggedSets.length} sets, ${c.aiNotes.length} Coach notes, ${c.aiMemorySummaries.length} summaries.`,
       )
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -128,7 +126,7 @@ export function SettingsScreen() {
           <h2 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] px-1">
             AI
           </h2>
-          <AiMemorySettingsLink />
+          <CoachProfileLink />
         </section>
 
         <CloudSyncSection onSynced={showToast} />
@@ -207,12 +205,12 @@ function formatDateTime(epochMs: number | null): string {
   }).format(epochMs)
 }
 
-export function cloudBriefingErrorMessage(
+export function cloudSyncErrorMessage(
   configured: boolean,
   status: CloudSyncStatus,
 ): string | null {
-  if (!configured || !status.lastBriefingError) return null
-  return `Cloud briefing failed: ${status.lastBriefingError}`
+  if (!configured || !status.lastSnapshotError) return null
+  return `Cloud sync failed: ${status.lastSnapshotError}`
 }
 
 function CloudSyncSection({
@@ -277,9 +275,8 @@ function CloudSyncSection({
       const next = await pairCloudDevice(secret, deviceName.trim())
       setAuth(next)
       setPairingSecret('')
-      await fetchCloudUpdates()
       setStatus(getCloudSyncStatus())
-      onSynced('Cloud device paired and refreshed.')
+      onSynced('Cloud device paired.')
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -306,18 +303,13 @@ function CloudSyncSection({
     if (syncing || !configured) return
     setSyncing(true)
     try {
-      const [snapshot, updates] = await Promise.allSettled([
-        syncCloudSnapshotNow(),
-        fetchCloudUpdates(),
-      ])
+      const snapshot = await syncCloudSnapshotNow()
       setStatus(getCloudSyncStatus())
-      if (snapshot.status === 'rejected') throw snapshot.reason
-      if (updates.status === 'rejected') throw updates.reason
-      if (snapshot.value === 'deferred_restore') {
+      if (snapshot === 'deferred_restore') {
         onSynced('Finish reviewing the cloud restore before syncing.')
-      } else if (snapshot.value === 'deferred_coach_reservation') {
+      } else if (snapshot === 'deferred_coach_reservation') {
         onSynced('Waiting for the pending Coach change to sync.')
-      } else if (snapshot.value === 'uploaded' || snapshot.value === 'up_to_date') {
+      } else if (snapshot === 'uploaded' || snapshot === 'up_to_date') {
         onSynced('Cloud data refreshed.')
       }
     } catch {
@@ -327,7 +319,7 @@ function CloudSyncSection({
     }
   }
 
-  const briefingError = cloudBriefingErrorMessage(configured, status)
+  const syncError = cloudSyncErrorMessage(configured, status)
 
   return (
     <section className="space-y-3">
@@ -349,15 +341,6 @@ function CloudSyncSection({
           </div>
           <div className="text-xs text-[var(--color-fg-faint)] mt-0.5 nums">
             Last synced snapshot: {formatDateTime(status.lastSnapshotUpdatedAt ?? status.lastSnapshotUploadAt)}
-          </div>
-          <div className="text-xs text-[var(--color-fg-faint)] mt-0.5 nums">
-            Briefing check: {formatDateTime(status.lastBriefingFetchAt)}
-          </div>
-          <div className="text-xs text-[var(--color-fg-faint)] mt-0.5 nums">
-            Memory check: {formatDateTime(status.lastMemoryFetchAt)}
-            {status.lastMemorySummaryCount !== null
-              ? ` · ${status.lastMemorySummaryCount} summaries`
-              : ''}
           </div>
         </div>
       </div>
@@ -437,13 +420,7 @@ function CloudSyncSection({
       {configured && (
         <CloudRestoreControl onRestored={onSynced} disabled={syncing || unpairing} />
       )}
-      {configured && status.lastSnapshotError && (
-        <ErrorAlert message={`Cloud sync failed: ${status.lastSnapshotError}`} />
-      )}
-      {briefingError && <ErrorAlert message={briefingError} />}
-      {configured && status.lastMemoryError && (
-        <ErrorAlert message={`Cloud memory failed: ${status.lastMemoryError}`} />
-      )}
+      {syncError && <ErrorAlert message={syncError} />}
       {authError && <ErrorAlert message={authError} />}
     </section>
   )
@@ -632,38 +609,19 @@ function CloudRestoreControl({
   )
 }
 
-function AiMemorySettingsLink() {
-  const [status, setStatus] = useState<string>('Checking...')
-
-  useEffect(() => {
-    let cancelled = false
-    void ensureAiMemorySettings()
-      .then((settings) => {
-        if (!cancelled) setStatus(settings.paused ? 'Stopped' : 'Running')
-      })
-      .catch(() => {
-        if (!cancelled) setStatus('Unavailable')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
+function CoachProfileLink() {
   return (
     <Link
-      to="/settings/ai-memory"
+      to="/settings/coach-profile"
       className="card-tight px-3 py-3 flex items-center gap-3 hover:bg-[var(--color-surface-2)] transition-colors"
     >
-      <Brain size={18} className="shrink-0 text-[var(--color-accent)]" />
+      <UserRound size={18} className="shrink-0 text-[var(--color-accent)]" />
       <div className="flex-1 min-w-0">
-        <div className="font-semibold">AI Memory</div>
+        <div className="font-semibold">Coach Profile</div>
         <div className="text-xs text-[var(--color-fg-faint)] mt-0.5">
-          Athlete profile, notes and summaries
+          Goals, saved notes and memory settings
         </div>
       </div>
-      <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)]">
-        {status}
-      </span>
       <ChevronRight
         size={16}
         className="shrink-0 text-[var(--color-fg-faint)]"

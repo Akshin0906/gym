@@ -79,7 +79,7 @@ function cardOrder(): string[] {
   const root = document.body
   const primary = root.querySelector('#today-primary-heading')
   const coach = screen.queryByRole('button', { name: /ask coach/i })
-  const note = screen.queryByRole('button', { name: /add ai note/i })
+  const note = screen.queryByRole('button', { name: /add coach note/i })
   const nodes: Array<[string, Element | null]> = [
     ['primary', primary],
     ['coach', coach],
@@ -136,15 +136,15 @@ describe('Today screen (browser)', () => {
     })
   })
 
-  it('keeps the device indicator in the header and Coach and AI note actions available', async () => {
+  it('keeps the device indicator in the header and both Coach actions available', async () => {
     await createPlan()
     renderToday()
     const header = screen.getByRole('banner')
     expect(await within(header).findByRole('button', { name: 'On this device only' })).toBeTruthy()
     expect(within(header).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings')
-    await screen.findByRole('button', { name: 'Add AI note' })
+    await screen.findByRole('button', { name: 'Add Coach note' })
     expect(cardOrder()).toEqual(['primary', 'coach', 'note'])
-    await userEvent.click(screen.getByRole('button', { name: 'Add AI note' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Add Coach note' }))
     expect(screen.getByRole('textbox')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Ask Coach' }))
     expect(navigate).toHaveBeenCalledWith('/coach')

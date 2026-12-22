@@ -614,7 +614,7 @@ class ModelOutputValidationTests(unittest.TestCase):
         context_payload = claim_envelope()["context"]["payload"]
         context_payload["memory"] = {"paused": True}
         with self.assertRaisesRegex(
-            bridge.ActionPlanDowngrade, "AI Memory is paused"
+            bridge.ActionPlanDowngrade, "Memory is off"
         ):
             bridge.bind_action_plan_to_state(
                 validated["actionPlan"], "trusted-hash", context_payload
@@ -1184,7 +1184,7 @@ class RuntimeBoundsTests(unittest.TestCase):
             )
 
         self.assertIsNone(completion["actionPlan"])
-        self.assertIn("AI Memory is paused", completion["assistantText"])
+        self.assertIn("Memory is off", completion["assistantText"])
         self.assertTrue(completion["discardCodexThread"])
 
     def test_malformed_post_model_output_invalidates_the_resumed_thread(self) -> None:

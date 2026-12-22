@@ -2,8 +2,8 @@ name = "workout-tracker"
 compatibility_date = "2025-01-01"
 pages_build_output_dir = "./dist"
 
-# D1 database for the phone snapshot mirror, Codex daily briefings,
-# Codex-owned memory, and atomic cloud-pairing rate limits.
+# D1 stores snapshots, Coach chat, archived summaries and briefings,
+# and atomic cloud-pairing rate limits.
 # Created with:
 #   npx wrangler d1 create workout-tracker
 # Apply migrations with:

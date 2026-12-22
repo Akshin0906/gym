@@ -334,11 +334,19 @@ describe('buildLiveCoachContext', () => {
 
     const live = await buildLiveCoachContext('session')
     expect(live.context.memory).toEqual({
-      currentContext: '',
       paused: true,
       recentNotes: [],
-      recentSummaries: [],
     })
+    expect(live.context.athleteProfile).toBeNull()
+    expect(JSON.stringify(live.context)).not.toContain('private')
+    await db.aiMemorySettings.update('default', { paused: false })
+    const { context } = await buildLiveCoachContext('session')
+    expect(context.memory.recentNotes[0].body).toEqual('private note')
+    expect(context.athleteProfile?.additionalDetails).toBe('private context')
+    expect(context).not.toHaveProperty('latestBriefing')
+    expect(context.memory).not.toHaveProperty('recentSummaries')
+    expect(JSON.stringify(context)).not.toContain('private summary')
+    expect(await db.aiMemorySummaries.count()).toBe(1)
   })
 
   it('only invalidates memory proposals when memory availability changes', async () => {

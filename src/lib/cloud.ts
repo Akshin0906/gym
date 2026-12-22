@@ -13,8 +13,6 @@ import {
 } from '../db/repositories/exportImport'
 import { recoverUnpublishedCoachProposals } from './chatApi'
 import { beginSnapshotReview, SnapshotReviewActiveError, withSnapshotUploadLock } from './cloudSnapshotLock'
-import { upsertDailyBriefing } from '../db/repositories/dailyBriefings'
-import { mergeCodexCloudMemory } from '../db/repositories/aiMemory'
 import { listPendingCoachActionResults } from '../db/repositories/chatActions'
 import {
   advanceAuthEpoch,
@@ -33,9 +31,7 @@ import { sanitizeBriefingInputSummary } from './briefingFields'
 import type { LocalSyncState, SyncFence } from '../db/types'
 import { BRIEFING_MODE_REASONS } from '../db/types'
 import type {
-  AiMemorySummary,
   BriefingModeReason,
-  AiMemorySummaryType,
   DailyBriefing,
   DailyBriefingSections,
   RecommendationMode,
@@ -79,11 +75,6 @@ export interface CloudSyncStatus {
   lastSnapshotUpdatedAt: number | null
   lastSnapshotTrigger: CloudSnapshotTrigger | null
   lastSnapshotError: string | null
-  lastBriefingFetchAt: number | null
-  lastBriefingError: string | null
-  lastMemoryFetchAt: number | null
-  lastMemoryError: string | null
-  lastMemorySummaryCount: number | null
 }
 
 const EMPTY_STATUS: CloudSyncStatus = {
@@ -91,11 +82,6 @@ const EMPTY_STATUS: CloudSyncStatus = {
   lastSnapshotUpdatedAt: null,
   lastSnapshotTrigger: null,
   lastSnapshotError: null,
-  lastBriefingFetchAt: null,
-  lastBriefingError: null,
-  lastMemoryFetchAt: null,
-  lastMemoryError: null,
-  lastMemorySummaryCount: null,
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -122,10 +108,6 @@ function stringArray(v: unknown): string[] {
     : []
 }
 
-function isSummaryType(v: unknown): v is AiMemorySummaryType {
-  return v === 'two_week' || v === 'four_month'
-}
-
 function readStatus(raw: string | null): CloudSyncStatus {
   if (!raw) return EMPTY_STATUS
   try {
@@ -149,26 +131,6 @@ function readStatus(raw: string | null): CloudSyncStatus {
       lastSnapshotError:
         typeof parsed.lastSnapshotError === 'string'
           ? parsed.lastSnapshotError
-          : null,
-      lastBriefingFetchAt:
-        typeof parsed.lastBriefingFetchAt === 'number'
-          ? parsed.lastBriefingFetchAt
-          : null,
-      lastBriefingError:
-        typeof parsed.lastBriefingError === 'string'
-          ? parsed.lastBriefingError
-          : null,
-      lastMemoryFetchAt:
-        typeof parsed.lastMemoryFetchAt === 'number'
-          ? parsed.lastMemoryFetchAt
-          : null,
-      lastMemoryError:
-        typeof parsed.lastMemoryError === 'string'
-          ? parsed.lastMemoryError
-          : null,
-      lastMemorySummaryCount:
-        typeof parsed.lastMemorySummaryCount === 'number'
-          ? parsed.lastMemorySummaryCount
           : null,
     }
   } catch {
@@ -426,24 +388,6 @@ async function responseDetail(res: Response): Promise<string> {
   }
 }
 
-export function pacificDate(date = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Los_Angeles',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date)
-  const byType = new Map(parts.map((p) => [p.type, p.value]))
-  return `${byType.get('year')}-${byType.get('month')}-${byType.get('day')}`
-}
-
-export function isBriefingStale(
-  briefingDate: string,
-  now = new Date(),
-): boolean {
-  return briefingDate < pacificDate(now)
-}
-
 function parseSections(raw: unknown): DailyBriefingSections {
   if (!isObject(raw)) {
     return {
@@ -493,74 +437,6 @@ function parseBriefing(raw: unknown): DailyBriefing {
     sections: parseSections(raw.sections),
     model: stringOrEmpty(raw.model) || 'codex',
     inputSummary: sanitizeBriefingInputSummary(raw.inputSummary ?? null),
-  }
-}
-
-interface CloudMemoryState {
-  currentContext: string
-  paused: boolean
-  windowStartedAt: number
-  fourMonthStartedAt: number
-}
-
-function parseMemoryState(raw: unknown): CloudMemoryState | null {
-  if (!isObject(raw)) return null
-  if (
-    typeof raw.windowStartedAt !== 'number' ||
-    typeof raw.fourMonthStartedAt !== 'number'
-  ) {
-    return null
-  }
-  return {
-    currentContext: stringOrEmpty(raw.currentContext),
-    paused: raw.paused === true,
-    windowStartedAt: raw.windowStartedAt,
-    fourMonthStartedAt: raw.fourMonthStartedAt,
-  }
-}
-
-function parseMemorySummary(raw: unknown): AiMemorySummary | null {
-  if (!isObject(raw)) return null
-  if (!isSummaryType(raw.memoryType)) return null
-  const id = stringOrEmpty(raw.id)
-  if (!id) return null
-  if (
-    typeof raw.periodStartAt !== 'number' ||
-    typeof raw.periodEndAt !== 'number'
-  ) {
-    return null
-  }
-  const bullets = stringArray(raw.bullets)
-    .map((b) => b.trim())
-    .filter(Boolean)
-  if (raw.memoryType === 'two_week' && bullets.length !== 1) return null
-  if (raw.memoryType === 'four_month' && bullets.length !== 2) return null
-  return {
-    id,
-    periodType: raw.memoryType,
-    periodStartAt: raw.periodStartAt,
-    periodEndAt: raw.periodEndAt,
-    bullets,
-    sourceSessionIds: stringArray(raw.sourceSessionIds),
-    sourceNoteIds: stringArray(raw.sourceNoteIds),
-    sourceSummaryIds: stringArray(raw.sourceSummaryIds),
-    model: stringOrEmpty(raw.model) || 'codex',
-    createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
-    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
-  }
-}
-
-function parseMemoryPayload(raw: unknown): {
-  state: CloudMemoryState | null
-  summaries: AiMemorySummary[]
-} {
-  if (!isObject(raw)) throw new Error('Malformed memory response')
-  const items = Array.isArray(raw.items) ? raw.items : []
-  return {
-    state: parseMemoryState(raw.state),
-    summaries: items
-      .map(parseMemorySummary)
-      .filter((x): x is AiMemorySummary => x !== null),
   }
 }
 
@@ -1126,102 +1002,11 @@ export async function recoverCloudSnapshot(): Promise<boolean> {
   )
 }
 
-export async function fetchLatestCloudBriefing(): Promise<DailyBriefing | null> {
-  if (!isCloudConfigured()) return null
-  try {
-    const fence = await readSyncFence()
-    const res = await fetch('/api/cloud/briefing/latest', {
-      credentials: 'include',
-    })
-    if (res.status === 401) {
-      // Only tear down the session that issued this request; a reply that
-      // crossed a re-pair must not unpair the new one.
-      await handleAuthLoss(fence)
-      return null
-    }
-    if (res.status === 404) {
-      saveStatus({
-        lastBriefingFetchAt: Date.now(),
-        lastBriefingError: null,
-      })
-      return null
-    }
-    if (!res.ok) {
-      const detail = await responseDetail(res)
-      throw new Error(
-        `Cloud briefing fetch failed (${res.status})${detail ? `: ${detail}` : ''}`,
-      )
-    }
-    const body: unknown = await res.json()
-    const briefing = parseBriefing(isObject(body) ? body.briefing : body)
-    await upsertDailyBriefing(briefing)
-    saveStatus({
-      lastBriefingFetchAt: Date.now(),
-      lastBriefingError: null,
-    })
-    return briefing
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    saveStatus({ lastBriefingError: message })
-    throw err
-  }
-}
-
-export async function fetchCloudMemory(): Promise<{
-  summariesAdded: number
-  summaryCount: number
-} | null> {
-  if (!isCloudConfigured()) return null
-  try {
-    const fence = await readSyncFence()
-    const res = await fetch('/api/cloud/memory', {
-      credentials: 'include',
-    })
-    if (res.status === 401) {
-      await handleAuthLoss(fence)
-      return null
-    }
-    if (!res.ok) {
-      const detail = await responseDetail(res)
-      throw new Error(
-        `Cloud memory fetch failed (${res.status})${detail ? `: ${detail}` : ''}`,
-      )
-    }
-    const body: unknown = await res.json()
-    const memory = parseMemoryPayload(body)
-    const result = await mergeCodexCloudMemory(memory)
-    saveStatus({
-      lastMemoryFetchAt: Date.now(),
-      lastMemoryError: null,
-      lastMemorySummaryCount: memory.summaries.length,
-    })
-    return {
-      summariesAdded: result.summariesAdded,
-      summaryCount: memory.summaries.length,
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    saveStatus({ lastMemoryError: message })
-    throw err
-  }
-}
-
-export async function fetchCloudUpdates(): Promise<void> {
-  const results = await Promise.allSettled([
-    fetchLatestCloudBriefing(),
-    fetchCloudMemory(),
-  ])
-  const failed = results.find(
-    (result): result is PromiseRejectedResult => result.status === 'rejected',
-  )
-  if (failed) throw failed.reason
-}
-
-let installedBriefingRefresh = false
+let installedCloudSync = false
 
 // How long to wait after a local edit before pushing it. Long enough that a
 // burst of set logging is one upload, short enough that a history correction
-// reaches the daily coach without waiting for the next app launch.
+// reaches the cloud mirror without waiting for the next app launch.
 export const LOCAL_SYNC_DEBOUNCE_MS = 8_000
 
 // After a successful upload, work that arrived while that upload was in flight
@@ -1351,26 +1136,20 @@ export function startLocalSyncScheduler(): () => void {
   }
 }
 
-export function installCloudBriefingRefresh(): void {
-  if (installedBriefingRefresh) return
+export function installCloudSync(): void {
+  if (installedCloudSync) return
   if (typeof document === 'undefined' || typeof window === 'undefined') return
-  installedBriefingRefresh = true
+  installedCloudSync = true
 
   let inFlight = false
   const refresh = async () => {
     if (inFlight || document.visibilityState !== 'visible') return
     inFlight = true
     try {
-      try {
-        const auth = await getCloudAuthStatus()
-        if (auth.paired) await recoverCloudSnapshot()
-      } catch {
-        // Recovery status is persisted by the upload path. Briefing and memory
-        // downloads remain independently useful during a transient failure.
-      }
-      await fetchCloudUpdates()
+      const auth = await getCloudAuthStatus()
+      if (auth.paired) await recoverCloudSnapshot()
     } catch {
-      // A failed foreground refresh leaves the cached briefing intact.
+      // The upload path records failures and schedules retries.
     } finally {
       inFlight = false
     }

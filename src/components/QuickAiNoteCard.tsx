@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Brain, ChevronRight, NotebookPen, Save, X } from 'lucide-react'
+import { ChevronRight, NotebookPen, Save, X } from 'lucide-react'
 import { addAiNote, ensureAiMemorySettings } from '../db/repositories/aiMemory'
 import { ErrorAlert, Toast, type ToastNotice } from './Feedback'
 
@@ -56,13 +56,13 @@ export function QuickAiNoteCard() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          aria-label="Add AI note"
+          aria-label="Add Coach note"
           className="today-row"
         >
           <span className="today-icon today-note"><NotebookPen size={21} aria-hidden /></span>
           <span className="today-row-copy">
-            Add AI note
-            <small>Save context for future workouts</small>
+            Add Coach note
+            <small>Remember a preference or constraint</small>
           </span>
           <ChevronRight size={18} aria-hidden />
         </button>
@@ -70,18 +70,18 @@ export function QuickAiNoteCard() {
         <section className="card p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Brain
+              <NotebookPen
                 size={16}
                 className="shrink-0 text-[var(--color-accent)]"
               />
-              <h2 className="font-semibold text-sm leading-tight">AI note</h2>
+              <h2 className="font-semibold text-sm leading-tight">Coach note</h2>
             </div>
             <button
               type="button"
               onClick={close}
               disabled={busy}
               className="p-1.5 rounded-md text-[var(--color-fg-faint)] hover:text-[var(--color-fg)] hover:bg-[var(--color-surface-2)]"
-              aria-label="Close AI note"
+              aria-label="Close Coach note"
             >
               <X size={14} />
             </button>

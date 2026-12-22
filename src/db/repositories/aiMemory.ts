@@ -9,6 +9,7 @@ import type {
 } from "../types";
 
 export const AI_MEMORY_SETTINGS_ID = "default";
+export const COACH_NOTE_LIMIT = 20;
 
 export function startOfLocalDayMs(epochMs = Date.now()): number {
   const d = new Date(epochMs);
@@ -50,7 +51,7 @@ export async function ensureAiMemorySettings(
   } catch {
     const raced = await db.aiMemorySettings.get(AI_MEMORY_SETTINGS_ID);
     if (raced) return raced;
-    throw new Error("Could not initialize AI memory settings");
+    throw new Error("Could not load Coach Profile");
   }
   return row;
 }
@@ -68,51 +69,47 @@ export async function updateAiCurrentContext(
   });
 }
 
-export async function saveAthleteProfile(profile: AthleteProfile): Promise<void> {
+export async function saveAthleteProfile(profile: AthleteProfile, additionalDetails?: string): Promise<void> {
   if (!isAthleteProfile(profile)) throw new Error("Check your athlete profile fields.");
-  await ensureAiMemorySettings();
   await mutateLocalData([db.aiMemorySettings], async () => {
+    await ensureAiMemorySettings();
     const saved = await db.aiMemorySettings.update(AI_MEMORY_SETTINGS_ID, {
       athleteProfile: cleanProfile(profile),
+      // Keep the v2 backup field so existing free-form context stays editable.
+      ...(additionalDetails === undefined ? {} : { currentContext: additionalDetails.trim() }),
       updatedAt: Date.now(),
     });
     if (!saved) throw new Error("Memory changed. Reopen your profile and try again.");
   });
 }
 
-export async function pauseAiMemory(): Promise<void> {
-  const now = Date.now();
-  await ensureAiMemorySettings(now);
+async function setMemoryPaused(paused: boolean, now: number): Promise<void> {
   await mutateLocalData([db.aiMemorySettings], async () => {
+    await ensureAiMemorySettings(now);
     await db.aiMemorySettings.update(AI_MEMORY_SETTINGS_ID, {
-      paused: true,
+      paused,
       updatedAt: now,
     });
   });
 }
 
-export async function resumeAiMemory(now = Date.now()): Promise<void> {
-  const start = startOfLocalDayMs(now);
-  await ensureAiMemorySettings(now);
-  await mutateLocalData([db.aiMemorySettings], async () => {
-    await db.aiMemorySettings.update(AI_MEMORY_SETTINGS_ID, {
-      paused: false,
-      windowStartedAt: start,
-      fourMonthStartedAt: start,
-      updatedAt: now,
-    });
-  });
+export function pauseAiMemory(): Promise<void> {
+  return setMemoryPaused(true, Date.now());
+}
+
+export function resumeAiMemory(now = Date.now()): Promise<void> {
+  return setMemoryPaused(false, now);
 }
 
 export async function addAiNote(body: string): Promise<string> {
   const trimmed = body.trim();
   if (!trimmed) throw new Error("Note is required");
-  const settings = await ensureAiMemorySettings();
-  if (settings.paused) throw new Error("Resume AI memory before adding notes");
 
   const now = Date.now();
   const id = crypto.randomUUID();
-  await mutateLocalData([db.aiNotes], async () => {
+  await mutateLocalData([db.aiNotes, db.aiMemorySettings], async () => {
+    const settings = await ensureAiMemorySettings();
+    if (settings.paused) throw new Error("Turn on memory in Coach Profile before adding notes");
     await db.aiNotes.add({ id, body: trimmed, createdAt: now, updatedAt: now });
   });
   return id;
@@ -122,7 +119,8 @@ export async function updateAiNote(id: string, body: string): Promise<void> {
   const trimmed = body.trim();
   if (!trimmed) throw new Error("Note is required");
   await mutateLocalData([db.aiNotes], async () => {
-    await db.aiNotes.update(id, { body: trimmed, updatedAt: Date.now() });
+    const saved = await db.aiNotes.update(id, { body: trimmed, updatedAt: Date.now() });
+    if (!saved) throw new Error("This note has been deleted.");
   });
 }
 
@@ -139,8 +137,11 @@ export async function restoreAiNote(note: AiNote): Promise<void> {
 }
 
 export async function listAiNotesDesc(limit?: number): Promise<AiNote[]> {
-  const q = db.aiNotes.orderBy("createdAt").reverse();
-  return limit !== undefined ? q.limit(limit).toArray() : q.toArray();
+  // Match the profile list to the notes shared with Coach, including edits
+  // to older notes. Existing backups have no updatedAt index.
+  const notes = await db.aiNotes.toArray();
+  notes.sort((a, b) => b.updatedAt - a.updatedAt);
+  return limit === undefined ? notes : notes.slice(0, limit);
 }
 
 export async function getAiNotesForPeriod(

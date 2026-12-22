@@ -1,18 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
-import { getLatestDailyBriefing } from '../db/repositories/dailyBriefings'
 import { getLocalSyncState } from '../db/repositories/syncState'
 import { subscribeLocalSyncState } from '../db/repositories/syncState'
 import { isCloudConfigured } from '../lib/cloud'
 import {
-  EXPECTED_RUNNER_VERSION,
   parseBackendVersion,
   readAppBuildInfo,
-  readRunnerRelease,
-  runnerFreshness,
-  runnerVersionState,
   type BackendVersion,
-  type RunnerRelease,
 } from '../lib/releaseInfo'
 
 function formatTimestamp(epochMs: number | null): string {
@@ -69,7 +63,6 @@ function Row({
 }
 
 export interface ReleaseSectionState {
-  runner: RunnerRelease
   backend: BackendVersion | null
   backendError: string | null
   pendingLocalChanges: boolean
@@ -83,10 +76,7 @@ export function ReleaseSection() {
   const [refreshing, setRefreshing] = useState(false)
 
   const load = useCallback(async () => {
-    const [briefing, sync] = await Promise.all([
-      getLatestDailyBriefing(),
-      getLocalSyncState(),
-    ])
+    const sync = await getLocalSyncState()
     let backend: BackendVersion | null = null
     let backendError: string | null = null
     if (isCloudConfigured()) {
@@ -102,7 +92,6 @@ export function ReleaseSection() {
       }
     }
     setState({
-      runner: readRunnerRelease(briefing ?? null),
       backend,
       backendError,
       pendingLocalChanges: sync.pendingSince != null,
@@ -123,10 +112,6 @@ export function ReleaseSection() {
       setRefreshing(false)
     }
   }
-
-  const runner = state?.runner
-  const freshness = runner ? runnerFreshness(runner) : 'unavailable'
-  const versionState = runner ? runnerVersionState(runner) : 'unknown'
 
   return (
     <section className="space-y-3 pt-4 border-t border-[var(--color-border)]">
@@ -188,38 +173,6 @@ export function ReleaseSection() {
           }
         />
         <Row
-          label="Daily runner"
-          value={
-            state === null
-              ? 'Checking…'
-              : (runner?.runnerVersion ?? 'Unavailable')
-          }
-          detail={
-            versionState === 'behind'
-              ? `This build expects ${EXPECTED_RUNNER_VERSION}; the last briefing came from ${runner?.runnerVersion}`
-              : versionState === 'unknown'
-                ? 'No briefing has reported a runner version yet'
-                : `Matches the expected ${EXPECTED_RUNNER_VERSION}`
-          }
-          tone={versionState === 'matched' ? 'neutral' : 'warn'}
-        />
-        <Row
-          label="Last run"
-          value={
-            state === null
-              ? 'Checking…'
-              : formatTimestamp(runner?.lastSuccessfulRunAt ?? null)
-          }
-          detail={
-            freshness === 'unavailable'
-              ? 'No successful briefing has been received'
-              : freshness === 'stale'
-                ? `Last briefing was for ${runner?.lastSuccessfulBriefingDate ?? 'an unknown date'} — the local automation may have stopped`
-                : `Briefing for ${runner?.lastSuccessfulBriefingDate ?? 'an unknown date'}`
-          }
-          tone={freshness === 'current' ? 'neutral' : 'warn'}
-        />
-        <Row
           label="Local changes"
           value={
             state === null
@@ -235,15 +188,6 @@ export function ReleaseSection() {
           }
           tone={state?.pendingLocalChanges ? 'warn' : 'neutral'}
         />
-        {runner?.model && (
-          <Row
-            label="Model"
-            value={runner.model}
-            detail={
-              runner.promptVersion ? `Prompt ${runner.promptVersion}` : null
-            }
-          />
-        )}
       </dl>
     </section>
   )

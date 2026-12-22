@@ -1784,8 +1784,8 @@ def bind_action_plan_to_state(
         memory = context_payload.get("memory")
         if isinstance(memory, dict) and memory.get("paused") is True:
             raise ActionPlanDowngrade(
-                "AI Memory is paused, so I didn't save that note. Resume AI Memory "
-                "in AI Insights, then ask me again."
+                "Memory is off, so I didn't save that note. Turn on memory in Coach Profile "
+                "and ask me again."
             )
     result = dict(action_plan)
     result["sourceStateHash"] = require_string(

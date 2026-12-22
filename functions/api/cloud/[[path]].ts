@@ -1,6 +1,5 @@
 // Cloudflare Pages Function for the single-user cloud mirror.
-// The paired phone writes full export snapshots; laptop Codex reads snapshots
-// and writes one fixed daily briefing per America/Los_Angeles date.
+// The paired phone writes snapshots. Legacy generated records are read-only by default.
 
 import {
   readCloudSession,
@@ -22,6 +21,7 @@ type MemoryType = 'workout' | 'two_week' | 'four_month'
 
 interface Env {
   CLOUD_AUTOMATION_SECRET?: string
+  ENABLE_LEGACY_DAILY_AUTOMATION?: string
   WORKOUT_DB: D1Database
   // Optional, set at deploy time (for example from CF_PAGES_COMMIT_SHA). When
   // absent the version endpoint reports it as unavailable rather than guessing.
@@ -2128,6 +2128,11 @@ export const onRequest = async (ctx: PagesContext): Promise<Response> => {
     ) {
       const authError = requireAutomationSecret(ctx.request, ctx.env)
       if (authError) return authError
+      // Reject stale queued publishes as well as scheduled runs. A rollback
+      // needs an explicit server-side opt-in, never a client flag.
+      if (ctx.env.ENABLE_LEGACY_DAILY_AUTOMATION !== 'true') {
+        return json(410, { error: 'daily_automation_retired' })
+      }
     } else {
       // Read routes are consumed by both the paired app and the local
       // automation. The automation secret cannot mutate the phone snapshot.

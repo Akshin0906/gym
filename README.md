@@ -44,15 +44,11 @@ enabled for public visitors.
 - **History and stats:** review completed sessions, 12 weeks of consistency,
   a weekly heatmap of direct sets by muscle, and estimated one-rep-max trends.
   The charts keep loads recorded with different measures separate.
-- **Coach and AI Memory:** chat over a bounded training context and explicitly
-  approve every proposed data change. Edit your goals, schedule, equipment,
-  preferences and limitations in **Settings → AI Memory → Athlete profile**.
-  Coach receives your weekly target, recent workouts with their original plans
-  and earlier performance grouped by lift. Pausing AI Memory hides your profile,
-  notes and summaries from new requests. Both coaching surfaces are given the same
-  dated, source-linked evidence guide
-  ([automation/evidence_guide.md](automation/evidence_guide.md)), because
-  neither runtime model has browsing or tools.
+- **Coach Profile** in Settings holds training goals, schedule, equipment,
+  preferences, limitations, other details and saved notes. You can also open
+  it directly from the Coach header. Turning off memory keeps the profile and
+  notes out of new requests. Your workout log and current conversation remain
+  available to Coach. Previously shared messages stay in the conversation.
 - **Settings** lets you pair a device, restore workouts from the latest cloud
   snapshot, or export and import a JSON backup. You can also request persistent
   browser storage.
@@ -69,31 +65,25 @@ flowchart LR
     Bridge <--> Codex[Codex App Server]
 ```
 
-### Coaching claims
+### Coach context
 
-The supervisor decides what evidence a briefing is *allowed* to rest on, and it
-is deliberately conservative about what it can know:
+On each message the app derives a rolling 12-week summary from the log. It uses
+the Sunday calendar and qualifying workouts from Today, with weekly set totals
+and sample counts for recovery and session effort. Edits to the log appear
+on the next request. The app also includes the active workout, original targets
+and measurements for recent sessions, and older history grouped by exercise.
+Coach can use up to 20 recently updated notes and proposes new notes only on
+request. You approve changes before the phone applies them.
 
-- A current emergency-warning report or an explicit planned rest day settles the
-  call; ordinary training advice is rejected outright rather than merely
-  discouraged. An ordinary illness gets ordinary rest advice, not urgent care.
-- The keyword screen is a floor, never a ceiling. A current first-person report
-  it does not recognize is still citable evidence for stopping, so a serious
-  symptom no lexicon anticipated cannot be reasoned away as "no rule matched".
-- Adherence to a rep target, readiness to add load, and comparable observed
-  performance are three separate questions. Beating the target keeps its own
-  progression evidence; falling short stays observable with its uncertainty.
-- Loads recorded under different conventions are never compared and never
-  converted, and an unrecorded legacy load is read as pounds for description
-  only — never paired with a recorded one to claim progress.
-- Deloads can be planned or reactive and have no universal cadence.
+The daily briefing and generated summaries are retired. Existing records remain
+in their original storage and local backups. They are excluded from new Coach
+context. The bridge still supplies the [evidence guide](automation/evidence_guide.md).
 
 IndexedDB remains the trusted workout store. D1 holds an authenticated snapshot
 mirror plus the Coach queue, transcript, action reservations, and receipts. The
 bridge receives a narrowly scoped automation credential; the constrained Codex
 subprocess receives neither that secret nor network/tool access. See
-[automation/README.md](automation/README.md) for the detailed bridge and daily
-briefing design.
+[automation/README.md](automation/README.md) for bridge setup and operation.
 
 ## Engineering highlights
 

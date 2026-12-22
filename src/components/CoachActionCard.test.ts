@@ -51,8 +51,8 @@ function context(
     ],
     programs: [],
     recentWorkouts: [],
-    latestBriefing: null,
-    memory: null,
+    trainingSummary: [],
+    memory: { paused: false, recentNotes: [] },
     ...overrides,
   }
 }

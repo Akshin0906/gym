@@ -13,15 +13,15 @@ vi.mock('../lib/useUnsavedChangesWarning', () => ({
   useUnsavedChangesWarning: vi.fn(),
 }))
 
-import { AiMemoryScreen } from './AiMemoryScreen'
+import { CoachProfileScreen } from './CoachProfileScreen'
 
-describe('AiMemoryScreen navigation', () => {
+describe('CoachProfileScreen navigation', () => {
   beforeEach(() => headerSpy.mockClear())
 
   it('pops back to the existing Settings entry instead of pushing another one', () => {
-    renderToStaticMarkup(createElement(AiMemoryScreen))
+    renderToStaticMarkup(createElement(CoachProfileScreen))
 
     const props = headerSpy.mock.calls[0]?.[0]
-    expect(props).toMatchObject({ title: 'AI Memory', back: true })
+    expect(props).toMatchObject({ title: 'Coach Profile', back: true })
   })
 })
