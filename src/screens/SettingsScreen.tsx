@@ -658,7 +658,7 @@ function AiMemorySettingsLink() {
       <div className="flex-1 min-w-0">
         <div className="font-semibold">AI Memory</div>
         <div className="text-xs text-[var(--color-fg-faint)] mt-0.5">
-          Global context, notes, summaries
+          Athlete profile, notes and summaries
         </div>
       </div>
       <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)]">

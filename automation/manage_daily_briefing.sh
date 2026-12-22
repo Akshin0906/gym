@@ -399,6 +399,7 @@ BRIEFING_MODULES=(
   measurement.py
   cloudclient.py
   evidence.py
+  catchup.py
   memory.py
   validation.py
   publishing.py

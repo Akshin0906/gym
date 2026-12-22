@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, LoaderCircle, Sparkles, Trash2, WifiOff } from 'lucide-react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { CoachActionCard } from '../components/CoachActionCard'
 import { CoachComposer } from '../components/CoachComposer'
 import { CoachMessageBody } from '../components/CoachMessageBody'
@@ -930,6 +930,10 @@ export function CoachScreen() {
                 create a custom exercise. I’ll always show changes before applying
                 them.
               </p>
+              <Link to="/settings/ai-memory?profile=edit"
+                className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-[var(--color-accent)]">
+                Edit athlete profile
+              </Link>
             </div>
           ) : (
             messages.map((message) => (

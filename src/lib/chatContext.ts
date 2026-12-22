@@ -4,6 +4,7 @@ import type {
   AiMemorySummary,
   AiNote,
   DailyBriefing,
+  DumbbellCount,
   Exercise,
   LoadConvention,
   LoggedSet,
@@ -20,8 +21,12 @@ import type {
 } from '../db/types'
 import type { CoachActionStateHashes } from './chatTypes'
 import { sanitizeBriefingSections } from './briefingFields'
+import { exerciseHistory, workoutPerformance } from './coachHistory'
+import { cleanProfile, type AthleteProfile } from './athleteProfile'
+import { STREAK_MIN_WORKOUTS, WEEK_GOAL, trainingProgress } from './trainingProgress'
 
 interface CoachContextExercise {
+  measurement?: Exercise['measurement']
   id: string
   name: string
   primaryMuscle: Exercise['primaryMuscle']
@@ -42,6 +47,7 @@ interface CoachContextSet {
   // and "assistance" from "assumed pounds" instead of inferring either.
   setKind?: SetKind
   loadConvention?: LoadConvention
+  dumbbellCount?: DumbbellCount
 }
 
 interface CoachContextPlannedExercise {
@@ -53,11 +59,21 @@ interface CoachContextPlannedExercise {
   repBounds?: RepBounds | null
   warmupSets?: number
   loadConvention?: LoadConvention
+  dumbbellCount?: DumbbellCount
   planSource: 'frozen_session' | 'live_template'
 }
 
 export interface CoachLiveContext {
   generatedAt: number
+  athleteProfile: (AthleteProfile & { weeklyWorkoutGoal: number }) | null
+  trainingWeek: {
+    startsOn: 'Sunday'
+    timeZone: string
+    completedWorkouts: number
+    streakMinimum: number
+    streakWeeks: number
+  }
+  exerciseHistory: ReturnType<typeof exerciseHistory>
   actionStateHashes: CoachActionStateHashes
   activeWorkout: null | {
     id: string
@@ -100,8 +116,7 @@ export interface CoachLiveContext {
     // completed. Passed through so the Coach reads the stated reason instead of
     // inferring one from missing sets.
     unfinishedWork: UnfinishedWorkNoteV1 | null
-    exercises: Array<{
-      exerciseId: string
+    exercises: Array<Omit<ReturnType<typeof workoutPerformance>[number], 'sets'> & {
       exerciseName: string
       sets: CoachContextSet[]
     }>
@@ -129,7 +144,7 @@ interface ContextRows {
   templates: SessionTemplate[]
   templateExercises: TemplateExercise[]
   inProgress: WorkoutSession[]
-  recentSessions: WorkoutSession[]
+  completed: WorkoutSession[]
   relevantSets: LoggedSet[]
   latestBriefing: DailyBriefing | undefined
   memorySettings: AiMemorySettings | undefined
@@ -164,6 +179,7 @@ function setContext(set: LoggedSet): CoachContextSet {
     reps: set.reps,
     rpe: set.rpe,
     loggedAt: set.loggedAt,
+    dumbbellCount: set.dumbbellCount,
     ...(set.setKind !== undefined ? { setKind: set.setKind } : {}),
     ...(set.loadConvention !== undefined
       ? { loadConvention: set.loadConvention }
@@ -186,11 +202,9 @@ function plannedExerciseContext(
   exercises: Map<string, Exercise>,
   source: 'frozen_session' | 'live_template',
 ): CoachContextPlannedExercise {
-  const frozen = 'loadConvention' in snap ? snap.loadConvention : undefined
-  const loadConvention =
-    source === 'frozen_session'
-      ? (frozen ?? 'unknown')
-      : (frozen ?? exercises.get(snap.exerciseId)?.measurement?.loadConvention)
+  const measurement = source === 'frozen_session'
+    ? snap as SessionExerciseSnapshot
+    : exercises.get(snap.exerciseId)?.measurement
   return {
     exerciseId: snap.exerciseId,
     exerciseName: exercises.get(snap.exerciseId)?.name ?? '(missing exercise)',
@@ -199,7 +213,8 @@ function plannedExerciseContext(
     repRange: snap.targetRepRange,
     ...(snap.repBounds !== undefined ? { repBounds: snap.repBounds } : {}),
     ...(snap.warmupSets !== undefined ? { warmupSets: snap.warmupSets } : {}),
-    ...(loadConvention !== undefined ? { loadConvention } : {}),
+    loadConvention: measurement?.loadConvention ?? 'unknown',
+    dumbbellCount: measurement?.dumbbellCount,
     // Says which of the two the Coach is looking at, so it never treats a
     // frozen `unknown` as "the exercise has no convention configured".
     planSource: source,
@@ -368,8 +383,8 @@ async function readContextRows(): Promise<ContextRows> {
       programs,
       templates,
       templateExercises,
-      allInProgress,
-      recentSessions,
+      sessions,
+      relevantSets,
       latestBriefing,
       memorySettings,
       notes,
@@ -379,28 +394,21 @@ async function readContextRows(): Promise<ContextRows> {
       db.programs.toArray(),
       db.sessionTemplates.toArray(),
       db.templateExercises.toArray(),
-      db.workoutSessions.filter((session) => session.completedAt === null).toArray(),
-      db.workoutSessions.orderBy('startedAt').reverse().limit(12).toArray(),
+      db.workoutSessions.orderBy('startedAt').reverse().toArray(),
+      db.loggedSets.toArray(),
       db.dailyBriefings.orderBy('createdAt').last(),
       db.aiMemorySettings.get('default'),
       db.aiNotes.orderBy('createdAt').reverse().limit(20).toArray(),
       db.aiMemorySummaries.orderBy('periodEndAt').reverse().limit(12).toArray(),
     ])
 
-    const relevantSessionIds = Array.from(
-      new Set([...allInProgress, ...recentSessions].map((session) => session.id)),
-    )
-    const relevantSets = relevantSessionIds.length
-      ? await db.loggedSets.where('workoutSessionId').anyOf(relevantSessionIds).toArray()
-      : []
-
     return {
       exercises,
       programs,
       templates,
       templateExercises,
-      inProgress: sortedInProgressSessions(allInProgress),
-      recentSessions,
+      inProgress: sessions.filter(s => s.completedAt === null),
+      completed: sessions.filter(s => s.completedAt !== null),
       relevantSets,
       latestBriefing,
       memorySettings,
@@ -482,8 +490,22 @@ export async function buildLiveCoachContext(
     ai_memory: aiMemoryHash,
   }
 
+  const now = new Date()
+  const progress = trainingProgress(rows.completed, rows.relevantSets, now)
   const context: CoachLiveContext = {
-    generatedAt: Date.now(),
+    generatedAt: now.getTime(),
+    athleteProfile: rows.memorySettings?.paused ? null : {
+      ...cleanProfile(rows.memorySettings?.athleteProfile),
+      weeklyWorkoutGoal: WEEK_GOAL,
+    },
+    trainingWeek: {
+      startsOn: 'Sunday',
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      completedWorkouts: progress.weeklyCount,
+      streakMinimum: STREAK_MIN_WORKOUTS,
+      streakWeeks: progress.streak,
+    },
+    exerciseHistory: exerciseHistory([], setsBySession, 0),
     actionStateHashes,
     activeWorkout: active
       ? {
@@ -517,6 +539,7 @@ export async function buildLiveCoachContext(
         notes: exercise.notes,
         defaultRestSeconds: exercise.defaultRestSeconds,
         available: !exercise.hiddenFromLibrary,
+        measurement: exercise.measurement ?? { loadConvention: 'unknown' },
       })),
     programs: rows.programs
       .slice()
@@ -541,16 +564,8 @@ export async function buildLiveCoachContext(
               ),
           })),
       })),
-    recentWorkouts: rows.recentSessions.map((session) => {
-      const sessionSets = (setsBySession.get(session.id) ?? []).slice().sort(
-        (a, b) => a.loggedAt - b.loggedAt,
-      )
-      const grouped = new Map<string, LoggedSet[]>()
-      for (const set of sessionSets) {
-        const list = grouped.get(set.exerciseId) ?? []
-        list.push(set)
-        grouped.set(set.exerciseId, list)
-      }
+    recentWorkouts: rows.completed.slice(0, 12).map((session) => {
+      const performance = workoutPerformance(session, setsBySession.get(session.id) ?? [])
       return {
         id: session.id,
         name: session.name,
@@ -562,10 +577,10 @@ export async function buildLiveCoachContext(
         preWorkoutCheckIn: session.preWorkoutCheckIn ?? null,
         postWorkoutFeedback: session.postWorkoutFeedback ?? null,
         unfinishedWork: session.unfinishedWork ?? null,
-        exercises: Array.from(grouped.entries()).map(([exerciseId, sets]) => ({
-          exerciseId,
-          exerciseName: exerciseById.get(exerciseId)?.name ?? '(missing exercise)',
-          sets: sets.sort((a, b) => a.setNumber - b.setNumber).map(setContext),
+        exercises: performance.map(({ sets, ...row }) => ({
+          ...row,
+          exerciseName: exerciseById.get(row.exerciseId)?.name ?? '(missing exercise)',
+          sets: sets.map(setContext),
         })),
       }
     }),
@@ -606,6 +621,19 @@ export async function buildLiveCoachContext(
         }
       : null,
   }
+
+  // Keep room under the relay's 512 KiB limit. Never truncate a set or send
+  // a workout twice. Active state and current plans take priority over history.
+  const encoder = new TextEncoder()
+  const contextBytes = () => encoder.encode(JSON.stringify(context)).length
+  let used = contextBytes()
+  while (used > 510_000 && context.recentWorkouts.length) {
+    context.recentWorkouts.pop()
+    used = contextBytes()
+  }
+  context.exerciseHistory = exerciseHistory(
+    rows.completed.slice(context.recentWorkouts.length), setsBySession, Math.min(120_000, 510_000 - used),
+  )
 
   const actionState = {
     exercises: exerciseCatalogState,

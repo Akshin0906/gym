@@ -1517,7 +1517,7 @@ export function assertMemoryState(raw: unknown): {
   }
 }
 
-async function handlePutMemory(ctx: PagesContext): Promise<Response> {
+async function handlePutMemory(ctx: PagesContext, catchUp = false): Promise<Response> {
   let body: unknown
   try {
     body = await ctx.request.json()
@@ -1552,10 +1552,36 @@ async function handlePutMemory(ctx: PagesContext): Promise<Response> {
     })
   }
 
+  const revision = body.expectedMemoryRevision
+  const snapshot = body.expectedSnapshotUpdatedAt
+  if (catchUp && (!state || state.paused || !items.length ||
+    typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
+    typeof snapshot !== 'number' || !Number.isSafeInteger(snapshot) ||
+    state.sourceSnapshotUpdatedAt !== snapshot ||
+    items.some(item => item.snapshotUpdatedAt !== snapshot))) {
+    return json(400, { error: 'invalid_memory_catch_up' })
+  }
   const now = Date.now()
   const mutationToken = crypto.randomUUID()
-  const statements: D1PreparedStatement[] = [
-    ctx.env.WORKOUT_DB.prepare(
+  // One atomic batch. A stale or replayed pass must neither advance the
+  // memory windows nor replace a summary already accepted from another run.
+  const guard = catchUp
+    ? 'EXISTS (SELECT 1 FROM codex_publish_revision WHERE id = ? AND write_token = ?)'
+    : '1'
+  const guardArgs = catchUp ? [MEMORY_STATE_ID, mutationToken] : []
+  const advanceRevision = catchUp
+    ? ctx.env.WORKOUT_DB.prepare(
+      `UPDATE codex_publish_revision
+       SET revision = revision + 1, publish_token = ?, publish_fingerprint = ?, write_token = ?
+       WHERE id = ? AND revision = ?
+         AND EXISTS (SELECT 1 FROM workout_snapshots WHERE id = ? AND updated_at = ?)
+         AND NOT EXISTS (
+           SELECT 1 FROM codex_memory_items m JOIN json_each(?) incoming
+           ON m.id = incoming.value
+         )`,
+    ).bind(mutationToken, mutationToken, mutationToken, MEMORY_STATE_ID, revision,
+      SNAPSHOT_ID, snapshot, JSON.stringify(items.map(item => item.id)))
+    : ctx.env.WORKOUT_DB.prepare(
       `INSERT INTO codex_publish_revision
          (id, revision, publish_token, publish_fingerprint, write_token)
        VALUES (?, 1, ?, ?, ?)
@@ -1564,8 +1590,8 @@ async function handlePutMemory(ctx: PagesContext): Promise<Response> {
          publish_token = excluded.publish_token,
          publish_fingerprint = excluded.publish_fingerprint,
          write_token = excluded.write_token`,
-    ).bind(MEMORY_STATE_ID, mutationToken, mutationToken, mutationToken),
-  ]
+    ).bind(MEMORY_STATE_ID, mutationToken, mutationToken, mutationToken)
+  const statements: D1PreparedStatement[] = [advanceRevision]
 
   if (state) {
     statements.push(
@@ -1573,7 +1599,7 @@ async function handlePutMemory(ctx: PagesContext): Promise<Response> {
         `INSERT INTO codex_memory_state
          (id, updated_at, current_context, paused, window_started_at,
           four_month_started_at, source_snapshot_updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${guard}
        ON CONFLICT(id) DO UPDATE SET
          updated_at = excluded.updated_at,
          current_context = excluded.current_context,
@@ -1589,6 +1615,7 @@ async function handlePutMemory(ctx: PagesContext): Promise<Response> {
         state.windowStartedAt,
         state.fourMonthStartedAt,
         state.sourceSnapshotUpdatedAt,
+        ...guardArgs,
       ),
     )
   }
@@ -1616,7 +1643,7 @@ async function handlePutMemory(ctx: PagesContext): Promise<Response> {
          json_extract(value, '$.updatedAt'),
          json_extract(value, '$.snapshotUpdatedAt')
        FROM json_each(?)
-       WHERE 1
+       WHERE ${guard}
        ON CONFLICT(id) DO UPDATE SET
          memory_type = excluded.memory_type,
          period_start_at = excluded.period_start_at,
@@ -1629,11 +1656,14 @@ async function handlePutMemory(ctx: PagesContext): Promise<Response> {
          model = excluded.model,
          updated_at = excluded.updated_at,
          snapshot_updated_at = excluded.snapshot_updated_at`,
-      ).bind(JSON.stringify(items)),
+      ).bind(JSON.stringify(items), ...guardArgs),
     )
   }
 
-  await ctx.env.WORKOUT_DB.batch(statements)
+  const results = await ctx.env.WORKOUT_DB.batch(statements)
+  if (catchUp && results[0]?.meta?.changes !== 1) {
+    return json(409, { error: 'memory_inputs_changed' })
+  }
 
   const [nextState, nextItems, nextRevision] = await Promise.all([
     readMemoryState(ctx.env.WORKOUT_DB),
@@ -2092,7 +2122,7 @@ export const onRequest = async (ctx: PagesContext): Promise<Response> => {
       const authError = await requireDeviceSession(ctx.request, ctx.env)
       if (authError) return authError
     } else if (
-      (path === 'memory' && method === 'PUT') ||
+      ((path === 'memory' || path === 'memory/catch-up') && method === 'PUT') ||
       (path.match(/^briefing\/[^/]+$/) && method === 'PUT') ||
       (path.match(/^publish\/[^/]+$/) && method === 'PUT')
     ) {
@@ -2120,8 +2150,8 @@ export const onRequest = async (ctx: PagesContext): Promise<Response> => {
     if (path === 'memory' && method === 'GET') {
       return await handleGetMemory(ctx.env.WORKOUT_DB)
     }
-    if (path === 'memory' && method === 'PUT') {
-      return await handlePutMemory(ctx)
+    if ((path === 'memory' || path === 'memory/catch-up') && method === 'PUT') {
+      return await handlePutMemory(ctx, path === 'memory/catch-up')
     }
 
     const publishMatch = path.match(/^publish\/([^/]+)$/)

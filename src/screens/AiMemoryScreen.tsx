@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Brain,
+  UserRound,
   CalendarDays,
   ChevronDown,
   PauseCircle,
@@ -21,11 +22,14 @@ import {
   nextTwoWeekEnd,
   pauseAiMemory,
   resumeAiMemory,
+  saveAthleteProfile,
   restoreAiNote,
   updateAiCurrentContext,
   updateAiMemorySummaryBullets,
   updateAiNote,
 } from '../db/repositories/aiMemory'
+import { PROFILE_FIELD_LIMIT, profileFields, type AthleteProfile } from '../lib/athleteProfile'
+import { WEEK_GOAL } from '../lib/trainingProgress'
 import { useUnsavedChangesWarning } from '../lib/useUnsavedChangesWarning'
 
 function formatDay(epochMs: number): string {
@@ -194,6 +198,24 @@ export function AiMemoryScreen() {
           )
         ) : (
           <>
+            <ProfileCard
+              settings={settings}
+              busy={busy}
+              report={reportDraftState}
+              onSave={async profile => {
+                setBusy(true)
+                setError(null)
+                try {
+                  await saveAthleteProfile(profile)
+                  await load()
+                  showToast('Athlete profile saved.')
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err))
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            />
             <MemoryStatusCard
               settings={settings}
               busy={busy}
@@ -309,6 +331,60 @@ export function AiMemoryScreen() {
         durationMs={undoNote ? 6000 : 2600}
       />
     </>
+  )
+}
+
+function ProfileCard({ settings, busy, report, onSave }: {
+  settings: AiMemorySettings
+  busy: boolean
+  report: DraftStateReporter
+  onSave: (value: AthleteProfile) => Promise<void>
+}) {
+  const [draft, setDraft] = useState<AthleteProfile | null>(null)
+  const saved = settings.athleteProfile ?? {}
+  const fields = draft ?? saved
+  const dirty = profileFields.some(({ key }) => (fields[key] ?? '').trim() !== (saved[key] ?? ''))
+  useDraftStateReporter(report, 'athlete-profile', dirty)
+  const [open, setOpen] = useState(() => new URLSearchParams(window.location.search).get('profile') === 'edit')
+
+  return (
+    <section className="card overflow-hidden">
+      <button type="button" className="w-full flex items-center gap-3 p-4 text-left"
+        aria-expanded={open} aria-controls="profile-fields" onClick={() => setOpen(!open)}>
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--color-accent-soft)] text-[var(--color-accent)]">
+          <UserRound size={21} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block font-semibold">Athlete profile</span>
+          <span className="block text-xs mt-0.5 text-[var(--color-fg-faint)]">
+            {WEEK_GOAL} workouts per week{dirty ? ' · Unsaved' : ''}
+          </span>
+        </span>
+        <ChevronDown size={18} className={open ? 'rotate-180' : ''} />
+      </button>
+      <form id="profile-fields" hidden={!open} className="px-4 pb-4 space-y-3"
+        onSubmit={event => {
+          event.preventDefault()
+          if (dirty && !busy) void onSave(fields)
+        }}>
+        <p className="text-sm text-[var(--color-fg-dim)]">
+          {settings.paused ? 'Memory is paused. Coach won’t receive these details until you resume it.'
+            : 'Add details for Coach. All fields are optional.'}
+        </p>
+        {profileFields.map(({ key, label, hint }) => (
+          <label key={key} className="block text-xs font-semibold text-[var(--color-fg-dim)]">
+            {label}
+            <textarea rows={1} maxLength={PROFILE_FIELD_LIMIT} placeholder={hint}
+              value={fields[key] ?? ''} disabled={busy}
+              onChange={e => setDraft({ ...fields, [key]: e.target.value })}
+              className="field mt-1 block field-sizing-content max-h-36 resize-y font-normal text-[var(--color-fg)] focus:min-h-16" />
+          </label>
+        ))}
+        <button type="submit" disabled={!dirty || busy} className="btn-primary w-full">
+          Save profile
+        </button>
+      </form>
+    </section>
   )
 }
 

@@ -45,7 +45,11 @@ enabled for public visitors.
   a weekly heatmap of direct sets by muscle, and estimated one-rep-max trends.
   The charts keep loads recorded with different measures separate.
 - **Coach and AI Memory:** chat over a bounded training context and explicitly
-  approve every proposed data change. Both coaching surfaces are given the same
+  approve every proposed data change. Edit your goals, schedule, equipment,
+  preferences and limitations in **Settings → AI Memory → Athlete profile**.
+  Coach receives your weekly target, recent workouts with their original plans
+  and earlier performance grouped by lift. Pausing AI Memory hides your profile,
+  notes and summaries from new requests. Both coaching surfaces are given the same
   dated, source-linked evidence guide
   ([automation/evidence_guide.md](automation/evidence_guide.md)), because
   neither runtime model has browsing or tools.

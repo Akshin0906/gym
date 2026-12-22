@@ -1,3 +1,5 @@
+import type { AthleteProfile } from '../lib/athleteProfile'
+
 export type MuscleGroup =
   | 'chest'
   | 'back'
@@ -254,6 +256,7 @@ export interface DailyBriefing {
 }
 
 export interface AiMemorySettings {
+  athleteProfile?: AthleteProfile
   id: string
   currentContext: string
   paused: boolean

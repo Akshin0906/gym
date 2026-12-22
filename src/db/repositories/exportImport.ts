@@ -5,6 +5,7 @@ import {
   LOCAL_ONLY_TABLE_NAMES,
 } from '../schema'
 import { parseCoachActionResultJson } from '../../lib/coachActionResult'
+import { isAthleteProfile } from '../../lib/athleteProfile'
 import { normalizedExerciseName } from '../../lib/exerciseName'
 import {
   dumbbellCountFieldIsValid,
@@ -587,6 +588,7 @@ function isAiMemorySettings(value: unknown): value is AiMemorySettings {
     isObject(value) &&
     isNonEmptyString(value.id) &&
     typeof value.currentContext === 'string' &&
+    (value.athleteProfile === undefined || isAthleteProfile(value.athleteProfile)) &&
     typeof value.paused === 'boolean' &&
     isFiniteNumber(value.windowStartedAt) &&
     value.windowStartedAt >= 0 &&
@@ -952,6 +954,7 @@ export async function readLocalRestoreInfo() {
       personalData:
         state.localRevision > 0 || workouts > 0 || programs > 0 || notes > 0 ||
         recommendations > 0 || !!customExercise || !!settings?.currentContext ||
+        Object.keys(settings?.athleteProfile ?? {}).length > 0 ||
         settings?.paused === true || receipts.length > 0,
     }
   })

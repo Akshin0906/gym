@@ -1,3 +1,4 @@
+import { cleanProfile, isAthleteProfile, type AthleteProfile } from "../../lib/athleteProfile";
 import { db } from "../schema";
 import { mutateLocalData } from "./syncState";
 import type {
@@ -64,6 +65,18 @@ export async function updateAiCurrentContext(
       currentContext,
       updatedAt: now,
     });
+  });
+}
+
+export async function saveAthleteProfile(profile: AthleteProfile): Promise<void> {
+  if (!isAthleteProfile(profile)) throw new Error("Check your athlete profile fields.");
+  await ensureAiMemorySettings();
+  await mutateLocalData([db.aiMemorySettings], async () => {
+    const saved = await db.aiMemorySettings.update(AI_MEMORY_SETTINGS_ID, {
+      athleteProfile: cleanProfile(profile),
+      updatedAt: Date.now(),
+    });
+    if (!saved) throw new Error("Memory changed. Reopen your profile and try again.");
   });
 }
 

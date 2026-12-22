@@ -38,6 +38,25 @@ A transient or server-contract failure on an older spool leaves that artifact
 pending but never blocks today's check or generation. Runs are ephemeral and do
 not create hidden Codex conversation history.
 
+### Recovering deferred memory
+
+After a briefing that deferred memory, the supervisor fills remaining gaps from
+the recorded workout log. The pass uses the regular candidate rules, calendar
+windows and provenance checks. It records factual summaries under
+`training-log-summary-v1`, without invoking the model. Each pass can stage up to
+12 rounds of candidates. It skips paused memory and existing entries.
+The automation-only `PUT /api/cloud/memory/catch-up` checks the snapshot
+timestamp and memory revision in one transaction, rejects existing IDs, and
+leaves the daily briefing and workout snapshot intact. The runner reads the
+items back to verify the write. A stale pass can be run again with fresh input.
+
+To inspect the outstanding counts and then process them independently, use
+
+```bash
+./automation/manage_daily_briefing.sh run-now --catch-up-memory --dry-run
+./automation/manage_daily_briefing.sh run-now --catch-up-memory
+```
+
 ### Bounded context and memory separation
 
 The daily agent is a decision synthesizer, not a full-database reader. The
@@ -438,6 +457,13 @@ an OpenAI API key.
   and selects the model on both fresh and resumed threads. Jobs queued by
   earlier clients retain their explicit effort. Historical messages keep
   their original model and effort.
+- The phone sends the active session separately from the latest 12 completed
+  sessions. Older visits retain original targets and recorded set measurements
+  in a compact per-exercise history, up to 24 older visits per lift and 120,000
+  bytes overall for those visits. Under pressure the phone drops whole visits
+  and reports how many were omitted. The latest program never fills missing
+  historical measurements. Profile fields are optional and synced with the
+  phone snapshot. A memory pause omits the profile.
 - The composer shows the model name. Each Coach reply retains its original
   reasoning level in the transcript.
 - One persistent Codex thread is stored per cloud conversation and resumed

@@ -216,6 +216,7 @@ from briefing.evidence import (  # noqa: F401
     valid_unfinished_work,
     valid_pre_workout_feedback,
 )
+from briefing.catchup import catch_up_memory
 from briefing.memory import (  # noqa: F401
     advance_existing_periods,
     candidate_prompt_source_projection,
@@ -1374,6 +1375,17 @@ def doctor(config: Config) -> int:
     print(json.dumps(checks, indent=2, sort_keys=True))
     return EXIT_OK if checks["ok"] else EXIT_CONFIG
 
+def catch_up_deferred(cloud: CloudClient, briefing: dict, logger: logging.Logger) -> dict | None:
+    summary = briefing.get("inputSummary") or {}
+    if not any(summary.get(key) for key in (
+        "deferredMemoryItemIds", "deferredMemoryCandidateIds", "memoryWorkoutBacklogCount"
+    )):
+        return None
+    result = catch_up_memory(cloud)
+    logger.info("Checked outstanding training memory: %s", result)
+    return result
+
+
 def run(config: Config, args: argparse.Namespace) -> int:
     os.umask(0o077)
     config.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1416,6 +1428,13 @@ def run(config: Config, args: argparse.Namespace) -> int:
         )
         secret = parse_env_value(config.credential_file, "CLOUD_AUTOMATION_SECRET")
         cloud = CloudClient(config, secret, logger)
+        if getattr(args, "catch_up_memory", False):
+            report = catch_up_memory(cloud, dry_run=args.dry_run)
+            print(json.dumps(report))
+            update_status(config, date=today, stage="complete",
+                          outcome="dry_run" if args.dry_run else "memory_checked",
+                          message="Memory catch-up checked", memoryCatchUp=report)
+            return EXIT_OK
         prompt_hash = prompt_fingerprint(config)
         run_dir = config.state_dir / "runs" / today / run_id
         # A failed late-day upload remains retryable after midnight. The
@@ -1459,6 +1478,8 @@ def run(config: Config, args: argparse.Namespace) -> int:
                 reasoning_effort=config.codex_effort,
             )
             if same_snapshot and current_contract:
+                if not args.dry_run:
+                    catch_up_deferred(cloud, existing, logger)
                 update_status(
                     config,
                     date=today,
@@ -1574,6 +1595,7 @@ def run(config: Config, args: argparse.Namespace) -> int:
                         )
                 else:
                     spool_path.unlink()
+                    catch_up_deferred(cloud, spool["briefing"], logger)
                     update_status(
                         config,
                         date=today,
@@ -1704,6 +1726,7 @@ def run(config: Config, args: argparse.Namespace) -> int:
             )
             return EXIT_TRANSIENT
         spool_path.unlink()
+        catchup = catch_up_deferred(cloud, validated["briefing"], logger)
         update_status(
             config,
             date=today,
@@ -1714,6 +1737,7 @@ def run(config: Config, args: argparse.Namespace) -> int:
             snapshotUpdatedAt=facts.updated_at,
             model=config.codex_model,
             reasoningEffort=config.codex_effort,
+            memoryCatchUp=catchup,
             newMemoryItemCount=len(validated["manifest"]["newMemoryItemIds"]),
             deferredMemoryItemIds=deferred_memory_item_ids,
             log=str(log_path),
@@ -1723,6 +1747,7 @@ def run(config: Config, args: argparse.Namespace) -> int:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--catch-up-memory", action="store_true", help="fill missing memory without regenerating a briefing")
     parser.add_argument("--force", action="store_true", help="replace a same-day briefing")
     parser.add_argument("--dry-run", action="store_true", help="generate and validate without upload")
     parser.add_argument(
