@@ -175,6 +175,7 @@ export function stockMeasurementToAssign(
   if (stock === undefined) return null
   const measurement = row.measurement
   if (measurement === undefined) {
+    if (row.stockLoadCleared === true) return null
     return { measurement: stock, relabelUnknown: true }
   }
   if (!isRecord(measurement)) return null

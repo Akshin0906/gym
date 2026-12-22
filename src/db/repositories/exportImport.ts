@@ -285,6 +285,9 @@ function isExercise(value: unknown): value is Exercise {
   ) {
     return false
   }
+  if (value.stockLoadCleared !== undefined && value.stockLoadCleared !== true) {
+    return false
+  }
   if (
     value.measurement !== undefined &&
     !(
@@ -933,6 +936,7 @@ export async function readLocalRestoreInfo() {
             (row) =>
               row.isCustom ||
               row.hiddenFromLibrary ||
+              row.stockLoadCleared ||
               (!!row.measurement &&
                 (row.measurement.loadConvention !== stockLoadConvention(row.name) ||
                   row.measurement.dumbbellCount !== stockDumbbellCount(row.name))),

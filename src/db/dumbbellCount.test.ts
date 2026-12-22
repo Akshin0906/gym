@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from './schema'
+import { seedIfEmpty } from './seed'
 import {
   createCustomExercise,
   updateExercise,
@@ -19,7 +20,12 @@ import {
   startSession,
   swapExerciseInSession,
 } from './repositories/sessions'
-import { buildExportPayload, importPayload } from './repositories/exportImport'
+import {
+  buildExportPayload,
+  importPayload,
+  readLocalRestoreInfo,
+  restoreSnapshotPayload,
+} from './repositories/exportImport'
 import {
   buildWeeklyTonnage,
   buildWeeklyVolumeDetailed,
@@ -125,6 +131,37 @@ describe('exercise dumbbell count is stored only beside per dumbbell', () => {
     })
     await edit(single, { loadConvention: 'unknown' })
     expect(await db.exercises.get(single)).not.toHaveProperty('measurement')
+  })
+})
+
+describe('clearing a stock load convention', () => {
+  it.each(['file', 'cloud'])('keeps the choice and history on %s restore', async (source) => {
+    await seedIfEmpty()
+    const curl = (await db.exercises.where('name').equals('Dumbbell Curl').first())!
+    await edit(curl.id, { loadConvention: 'unknown' })
+    const sessionId = await startProgramSession([curl.id])
+    const set = await log(sessionId, curl.id, 30)
+    const snapshot = await snapshotRow(sessionId, curl.id)
+    expect(set.loadConvention).toBe('unknown')
+    expect(snapshot?.loadConvention).toBe('unknown')
+
+    const payload = await buildExportPayload()
+    if (source === 'file') {
+      await importPayload(JSON.stringify(payload))
+    } else {
+      const { state } = await readLocalRestoreInfo()
+      await restoreSnapshotPayload(payload, { ...state, cloudUpdatedAt: 12345 })
+      expect((await readLocalRestoreInfo()).state.pendingSince).toBeNull()
+    }
+
+    expect((await db.exercises.get(curl.id))?.measurement).toBeUndefined()
+    expect(await snapshotRow(sessionId, curl.id)).toEqual(snapshot)
+    const restored = (await db.loggedSets.get(set.id))!
+    expect(restored).toEqual(set)
+    expect(summarizeTonnage([restored]).tonnage).toBe(300)
+
+    await edit(curl.id, { loadConvention: 'per_dumbbell', dumbbellCount: 1 })
+    expect(await db.exercises.get(curl.id)).not.toHaveProperty('stockLoadCleared')
   })
 })
 

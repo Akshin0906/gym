@@ -62,6 +62,9 @@ export interface Exercise {
   // on import, so backup and cloud payloads keep their existing shape.
   normalizedName?: string
   measurement?: ExerciseMeasurement
+  // A user cleared the stock unit. Legacy rows can also lack measurement,
+  // so the choice must survive separately in backups and cloud snapshots.
+  stockLoadCleared?: true
 }
 
 export interface Program {

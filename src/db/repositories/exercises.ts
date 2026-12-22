@@ -1,4 +1,5 @@
 import { db } from '../schema'
+import { stockLoadConvention } from '../stockLoadConventions'
 import type { Exercise, ExerciseMeasurement, MuscleGroup } from '../types'
 import { normalizedExerciseName } from '../../lib/exerciseName'
 import { isDumbbellCount, isLoadConvention } from '../../lib/measurement'
@@ -151,7 +152,12 @@ export async function updateExercise(
       next.measurement = current.measurement
     } else if (input.measurement.loadConvention === 'unknown') {
       delete next.measurement
+      // Do not let a restore mistake 'Not recorded' for untouched legacy data.
+      if (!current.isCustom && (current.measurement || stockLoadConvention(name))) {
+        next.stockLoadCleared = true
+      }
     } else {
+      delete next.stockLoadCleared
       next.measurement = storedMeasurement(input.measurement)
     }
     await db.exercises.put(next)
