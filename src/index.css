@@ -22,7 +22,10 @@
   --app-viewport-height: 100dvh;
   --app-viewport-top: 0px;
   --app-safe-area-bottom: env(safe-area-inset-bottom, 0px);
-  --tab-bar-height: calc(68px + max(12px, var(--app-safe-area-bottom)));
+  --tab-viewport-extension: min(var(--standalone-viewport-gap, 0px), env(safe-area-inset-top, 0px));
+  /* Halve the clear space above the home indicator, reserving 14px for the indicator itself. */
+  --tab-bar-bottom: max(12px, (var(--app-safe-area-bottom) + var(--tab-viewport-extension) + 14px) / 2);
+  --tab-bar-height: calc(68px + var(--tab-bar-bottom));
   color-scheme: dark;
 }
 
@@ -224,7 +227,7 @@ main:has(.app-header) { scroll-padding-top: calc(80px + env(safe-area-inset-top,
   position: absolute;
   inset: auto 0 0;
   z-index: 30;
-  padding: 20px 12px max(12px, var(--app-safe-area-bottom));
+  padding: 20px 12px var(--tab-bar-bottom);
   background: linear-gradient(transparent, #0b0b0eb3 48%, var(--color-bg));
   pointer-events: none;
 }

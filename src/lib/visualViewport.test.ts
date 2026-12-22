@@ -71,6 +71,32 @@ describe('measureAppViewport', () => {
 })
 
 describe('installAppViewportSizing', () => {
+  it.each([
+    { standalone: true, width: 440, scale: 1, keyboard: false, expected: '62px' },
+    { standalone: false, width: 440, scale: 1, keyboard: false, expected: '0px' },
+    { standalone: true, width: 320, scale: 1, keyboard: false, expected: '0px' },
+    { standalone: true, width: 440, scale: 2, keyboard: false, expected: '0px' },
+    { standalone: true, width: 440, scale: 1, keyboard: true, expected: '0px' },
+  ])('measures the unused Home Screen space for %o', ({ standalone, width, scale, keyboard, expected }) => {
+    const target = Object.assign(viewportWindow({
+      innerHeight: 956,
+      viewport: { height: keyboard ? 510 : 894, scale },
+    }), {
+      innerWidth: width,
+      screen: { width: 440, height: 956 },
+      navigator: { standalone },
+    })
+    const style = { setProperty: vi.fn(), removeProperty: vi.fn() }
+    const cleanup = installAppViewportSizing(
+      target,
+      style,
+      () => keyboard ? ({ tagName: 'INPUT' } as Element) : null,
+    )
+    expect(style.setProperty).toHaveBeenCalledWith('--standalone-viewport-gap', expected)
+    cleanup()
+    expect(style.removeProperty).toHaveBeenCalledWith('--standalone-viewport-gap')
+  })
+
   it('writes the shell variables and restores CSS fallbacks on cleanup', () => {
     const values = new Map<string, string>()
     const style = {

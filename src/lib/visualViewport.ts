@@ -1,10 +1,14 @@
 export const APP_VIEWPORT_HEIGHT_VAR = '--app-viewport-height'
 export const APP_VIEWPORT_TOP_VAR = '--app-viewport-top'
 export const APP_SAFE_AREA_BOTTOM_VAR = '--app-safe-area-bottom'
+const STANDALONE_GAP_VAR = '--standalone-viewport-gap'
 
 type ViewportWindow = Pick<
   Window,
   | 'innerHeight'
+  | 'innerWidth'
+  | 'navigator'
+  | 'screen'
   | 'scrollY'
   | 'visualViewport'
   | 'requestAnimationFrame'
@@ -73,6 +77,17 @@ export function installAppViewportSizing(
     const frame = measureAppViewport(windowTarget, isEditable(getActiveElement()))
     style.setProperty(APP_VIEWPORT_HEIGHT_VAR, `${frame.height}px`)
     style.setProperty(APP_VIEWPORT_TOP_VAR, `${frame.top}px`)
+    // A Home Screen launch on iOS can leave the visual viewport short by
+    // the status bar height. Never extend a keyboard, zoomed or split view.
+    const fullScreen =
+      windowTarget.navigator &&
+      'standalone' in windowTarget.navigator &&
+      windowTarget.navigator.standalone &&
+      windowTarget.screen.width === windowTarget.innerWidth &&
+      viewport?.scale === 1 &&
+      !frame.keyboardOpen
+    const gap = fullScreen ? Math.max(0, windowTarget.screen.height - frame.height - frame.top) : 0
+    style.setProperty(STANDALONE_GAP_VAR, `${gap}px`)
     style.setProperty(
       APP_SAFE_AREA_BOTTOM_VAR,
       frame.keyboardOpen ? '0px' : 'env(safe-area-inset-bottom, 0px)',
@@ -99,5 +114,6 @@ export function installAppViewportSizing(
     style.removeProperty(APP_VIEWPORT_HEIGHT_VAR)
     style.removeProperty(APP_VIEWPORT_TOP_VAR)
     style.removeProperty(APP_SAFE_AREA_BOTTOM_VAR)
+    style.removeProperty(STANDALONE_GAP_VAR)
   }
 }

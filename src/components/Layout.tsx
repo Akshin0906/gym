@@ -144,7 +144,9 @@ export function Layout({ children }: { children: ReactNode }) {
       data-app-shell
       className="absolute inset-x-0 top-0 flex flex-col overflow-hidden"
       style={{
-        height: 'var(--app-viewport-height)',
+        height: hideTabs
+          ? 'var(--app-viewport-height)'
+          : 'calc(var(--app-viewport-height) + var(--tab-viewport-extension))',
         transform: 'translate3d(0, var(--app-viewport-top), 0)',
       }}
     >
