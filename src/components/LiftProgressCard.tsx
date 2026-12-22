@@ -8,7 +8,7 @@ import type { Exercise, LoggedSet } from '../db/types'
 import { buildLiftProgress, liftChartRows, type LiftProgress } from '../lib/liftProgress'
 import { loadSemantics, setKindOf } from '../lib/measurement'
 import { AccessibleDialog } from './AccessibleDialog'
-import { ExerciseArt } from './TrainingArt'
+import { ExerciseArt } from './ExerciseArt'
 
 const PREFERRED_LIFT = 'workout-tracker:stats:lift'
 const COLORS = ['var(--color-accent)', '#ff756c', '#34d399', '#a78bfa', '#f472b6', '#fbbf24', '#22d3ee', '#a3e635']

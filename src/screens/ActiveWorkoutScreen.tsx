@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Check, CheckCircle2, ChevronRight, Plus, StickyNote } from 'lucide-react'
-import { ExerciseArt } from '../components/TrainingArt'
+import { ExerciseArt } from '../components/ExerciseArt'
 import { CountUp } from '../components/CountUp'
 import { ExerciseDetailOverlay } from '../components/ExerciseDetailOverlay'
 import { CoachLink, Header } from '../components/Header'

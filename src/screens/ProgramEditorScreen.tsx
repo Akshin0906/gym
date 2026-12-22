@@ -12,7 +12,8 @@ import {
 import { Header } from '../components/Header'
 import { ErrorAlert } from '../components/Feedback'
 import { ExercisePickerSheet } from '../components/ExercisePickerSheet'
-import { ExerciseArt, Muscle, sessionMuscle } from '../components/TrainingArt'
+import { ExerciseArt } from '../components/ExerciseArt'
+import { Muscle, sessionMuscle } from '../components/TrainingArt'
 import { getExercisesByIds } from '../db/repositories/exercises'
 import {
   addSessionTemplate,

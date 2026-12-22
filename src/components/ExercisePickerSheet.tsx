@@ -5,7 +5,7 @@ import type { Exercise, MuscleGroup } from '../db/types'
 import { MUSCLE_LABEL } from '../lib/muscles'
 import { AccessibleDialog } from './AccessibleDialog'
 import { ErrorAlert } from './Feedback'
-import { ExerciseArt } from './TrainingArt'
+import { ExerciseArt } from './ExerciseArt'
 import '../planning.css'
 
 interface Props {

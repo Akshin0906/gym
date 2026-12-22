@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<defs>
+<radialGradient id="blue" cx=".34" cy=".22" r=".86"><stop offset="0" stop-color="#4cb8ff"/><stop offset="0.5" stop-color="#0c83f2"/><stop offset="1" stop-color="#0057ba"/></radialGradient>
+<radialGradient id="pearl" cx=".34" cy=".22" r=".86"><stop offset="0" stop-color="#fff"/><stop offset="0.5" stop-color="#e6e9ed"/><stop offset="1" stop-color="#acb3bf"/></radialGradient>
+<linearGradient id="grey" x2=".22" y2="1"><stop offset="0" stop-color="#f8f9fc"/><stop offset="0.5" stop-color="#ced4dd"/><stop offset="1" stop-color="#aeb5c1"/></linearGradient>
+<linearGradient id="silver" x2=".22" y2="1"><stop offset="0" stop-color="#f4f7fb"/><stop offset="0.5" stop-color="#ccd2de"/><stop offset="1" stop-color="#8a95a8"/></linearGradient>
+<linearGradient id="arm" x2=".22" y2="1"><stop offset="0" stop-color="#ffb369"/><stop offset="0.5" stop-color="#f2833f"/><stop offset="1" stop-color="#d55724"/></linearGradient></defs>
+<rect width="100" height="100" rx="29" fill="#344052"/>
+<g stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 80H78M33 80L51 49M44 81L66 58" fill="none" stroke="#172737" stroke-width="7"/>
+<path d="M12 80H78M33 80L51 49M44 81L66 58" fill="none" stroke="#8496ae" stroke-width="5"/>
+<path d="M12 80H78M33 80L51 49M44 81L66 58" fill="none" stroke="#c5d3e2" stroke-width="1.35"/>
+<g transform="translate(50 48) rotate(127.4)">
+<path d="M0-7.1 Q8.3-8 21.40-5.4 A5.4 5.4 0 0 1 21.40 5.4 Q9 7.8 0 7.1 A7.1 7.1 0 0 1 0-7.1Z" fill="url(#pearl)" stroke="#626f82" stroke-width="1.3"/></g>
+<g transform="translate(37 65) rotate(141.8)">
+<path d="M0-5.4 Q6.9-6.1 17.80-4.1 A4.1 4.1 0 0 1 17.80 4.1 Q7.5 5.9 0 5.4 A5.4 5.4 0 0 1 0-5.4Z" fill="url(#pearl)" stroke="#626f82" stroke-width="1.3"/></g>
+<g transform="translate(23 76) scale(-1 1)">
+<path d="M-4-3Q0-7 4-3L9 0Q13 2 10 5H-2Q-6 5-4-3Z" fill="url(#pearl)" stroke="#626f82" stroke-width="1.3"/></g>
+<path d="M45 58L54 48" fill="none" stroke="#112137" stroke-width="11.2"/>
+<path d="M45 58L54 48" fill="none" stroke="#0c83eb" stroke-width="9"/>
+<path d="M45 58L54 48" fill="none" stroke="#83cbff" stroke-width="1"/>
+<g transform="translate(25 71) scale(0.65)">
+<ellipse cx="0" cy="0" rx="10.8" ry="11.7" fill="url(#blue)" stroke="#102b4c" stroke-width="1.5"/>
+<ellipse cx="-2" cy="1" rx="4" ry="4.3" fill="#293e5b" stroke="#153755" stroke-width="1"/>
+<ellipse cx="-2.3" cy="0.5" rx="2.4" ry="2.7" fill="url(#silver)" stroke="#324565" stroke-width="0.8"/></g>
+<g transform="translate(50 48) rotate(42.51) scale(0.77 1.36)">
+<path d="M-5-25L-4-35H4L5-25Z" fill="url(#grey)" stroke="#626f82" stroke-width="1.3"/>
+<path d="M-9 0L-13-22Q-14-29-7-29H7Q14-29 13-22L9 0Q9 4 0 4Q-9 4-9 0Z" fill="url(#grey)" stroke="#626f82" stroke-width="1.3"/>
+<path d="M2-26Q12-29 12-20L7-6L2-10L-2-21Z" fill="url(#arm)" stroke="#a74d25" stroke-width="1"/></g>
+<g transform="translate(49 44) rotate(-45.0)">
+<path d="M0-5 Q5.5-5.6 14.14-4 A4 4 0 0 1 14.14 4 Q5.9 5.5 0 5 A5 5 0 0 1 0-5Z" fill="url(#arm)" stroke="#a74d25" stroke-width="1.3"/></g>
+<g transform="translate(83 15) scale(0.92)">
+<ellipse cx="0" cy="0" rx="8.3" ry="9.3" fill="url(#pearl)" stroke="#657181" stroke-width="1.25"/></g>
+<g transform="translate(71 25) rotate(74.1)">
+<path d="M0-5.6 Q8.5-6.3 21.84-4.5 A4.5 4.5 0 0 1 21.84 4.5 Q9.2 6.2 0 5.6 A5.6 5.6 0 0 1 0-5.6Z" fill="url(#pearl)" stroke="#626f82" stroke-width="1.3"/></g>
+<g transform="translate(77 46) rotate(-135.0)">
+<path d="M0-4.55 Q6.6-5.1 16.97-3.5 A3.5 3.5 0 0 1 16.97 3.5 Q7.1 5 0 4.55 A4.55 4.55 0 0 1 0-4.55Z" fill="url(#pearl)" stroke="#626f82" stroke-width="1.3"/></g>
+<ellipse cx="64" cy="34" rx="4.15" ry="4.15" fill="url(#pearl)" stroke="#657181" stroke-width="1.25"/>
+</g>
+</svg>

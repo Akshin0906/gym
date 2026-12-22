@@ -19,7 +19,7 @@ import type {
   PlannedExercise,
 } from '../lib/chatTypes'
 import { MUSCLE_LABEL } from '../lib/muscles'
-import { ExerciseArt } from './TrainingArt'
+import { ExerciseArt } from './ExerciseArt'
 
 type ContextProgram = CoachLiveContext['programs'][number]
 type ContextSavedWorkout = ContextProgram['sessions'][number]

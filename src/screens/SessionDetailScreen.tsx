@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { ExerciseArt } from '../components/TrainingArt'
+import { ExerciseArt } from '../components/ExerciseArt'
 import { Header } from '../components/Header'
 import { LoadFailure } from '../components/Feedback'
 import { SessionAttainmentCard } from '../components/SessionAttainmentCard'

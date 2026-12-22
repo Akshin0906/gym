@@ -1,5 +1,4 @@
 import { Dumbbell } from 'lucide-react'
-import { normalizedExerciseName } from '../lib/exerciseName'
 
 // Bundle the illustrations with the app so the offline shell never has to
 // make a request the first time an exercise is opened at the gym.
@@ -8,22 +7,6 @@ const icons = import.meta.glob<string>('../assets/training/*.svg', {
   import: 'default',
   eager: true,
 })
-
-const movements = new Map([
-  ['barbell bench press', 'bench'],
-  ['incline barbell bench press', 'inclinebar'],
-  ['dumbbell bench press', 'flatdb'],
-  ['incline dumbbell press', 'incline'],
-  ['decline dumbbell press', 'decline'],
-  ['machine chest press', 'machine'],
-  ['cable fly', 'fly'],
-  ['pec deck', 'pec'],
-  ['overhead press (barbell)', 'overhead'],
-  ['dumbbell lateral raise', 'lateral'],
-  ['barbell row', 'row'],
-  ['barbell back squat', 'squat'],
-  ['rope pushdown', 'rope'],
-])
 
 // Decorative only. Exercise metadata and training totals come from the database.
 export function sessionMuscle(name: string) {
@@ -35,8 +18,7 @@ export function sessionMuscle(name: string) {
   return 'General'
 }
 
-function Illustration({ id, size }: { id: string; size: number }) {
-  const src = icons[`../assets/training/${id}.svg`]
+export function Illustration({ src, size }: { src?: string; size: number }) {
   if (!src) {
     return (
       <span
@@ -67,22 +49,6 @@ export function Muscle({
   type?: string
   size?: number
 }) {
-  return <Illustration id={type.toLowerCase()} size={size} />
-}
-
-export function ExerciseArt({
-  name,
-  muscle,
-  size = 44,
-}: {
-  name: string
-  muscle?: string
-  size?: number
-}) {
-  const movement = movements.get(normalizedExerciseName(name))
-  return movement ? (
-    <Illustration id={movement} size={size} />
-  ) : (
-    <Muscle type={sessionMuscle(muscle || name)} size={size} />
-  )
+  const src = icons[`../assets/training/${type.toLowerCase()}.svg`]
+  return <Illustration src={src} size={size} />
 }

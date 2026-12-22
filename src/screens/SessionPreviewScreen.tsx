@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { Play } from 'lucide-react'
 import { Header } from '../components/Header'
-import { ExerciseArt } from '../components/TrainingArt'
+import { ExerciseArt } from '../components/ExerciseArt'
 import { db } from '../db/schema'
 import { getExercisesByIds } from '../db/repositories/exercises'
 import {
