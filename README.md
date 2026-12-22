@@ -37,8 +37,7 @@ enabled for public visitors.
 
 - **Today:** resume an active workout or start the next session in the active
   program.
-- **Workout:** compare prior performance, log/edit/delete sets, swap exercises,
-  and run a persistent rest timer.
+- **Workout:** compare prior performance, log/edit/delete sets, and swap exercises.
 - **Programs and library:** build reusable training templates, reorder sessions,
   edit targets, and manage custom exercises without losing history.
 - **History and stats:** review completed sessions, muscle-group volume, and

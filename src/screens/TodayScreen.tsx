@@ -38,7 +38,6 @@ import type {
   WorkoutSession,
 } from '../db/types'
 import { useActiveWorkout } from '../store/activeWorkout'
-import { useTimer } from '../store/timer'
 
 interface WorkoutPlan {
   template: SessionTemplate
@@ -70,7 +69,6 @@ async function loadPlan(
 export function TodayScreen() {
   const navigate = useNavigate()
   const { setActiveSession } = useActiveWorkout()
-  const stopRest = useTimer((s) => s.stop)
   const [state, setState] = useState<{
     resumable: WorkoutSession | null
     program: Program | null
@@ -144,7 +142,6 @@ export function TodayScreen() {
           setBusy(false)
           return
         }
-        stopRest()
         id = await startSession(template, program, { resolveExisting: true })
       }
       setActiveSession(id)

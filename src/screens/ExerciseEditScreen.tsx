@@ -22,14 +22,12 @@ import {
   MUSCLE_ORDER,
   normalizeSecondaryMuscles,
 } from '../lib/muscles'
-import { MAX_REST_SECONDS, MIN_REST_SECONDS } from '../lib/restTimer'
 
 const DEFAULT_INPUT: ExerciseInput = {
   name: '',
   primaryMuscle: 'chest',
   secondaryMuscles: [],
   notes: '',
-  defaultRestSeconds: 120,
   hiddenFromLibrary: false,
 }
 
@@ -65,7 +63,6 @@ export function ExerciseEditScreen() {
           primaryMuscle: e.primaryMuscle,
           secondaryMuscles: e.secondaryMuscles,
           notes: e.notes,
-          defaultRestSeconds: e.defaultRestSeconds,
           hiddenFromLibrary: e.hiddenFromLibrary,
           // A per-dumbbell exercise saved before counts existed shows no
           // count selected, rather than a guessed one that a save would store.
@@ -232,23 +229,6 @@ export function ExerciseEditScreen() {
               onChange={(e) => setInput({ ...input, notes: e.target.value })}
               rows={4}
               className="field"
-            />
-          </Field>
-
-          <Field label="Default rest (seconds)">
-            <input
-              type="number"
-              min={MIN_REST_SECONDS}
-              max={MAX_REST_SECONDS}
-              step={1}
-              value={input.defaultRestSeconds}
-              onChange={(e) =>
-                setInput({
-                  ...input,
-                  defaultRestSeconds: Number(e.target.value) || 0,
-                })
-              }
-              className="field nums"
             />
           </Field>
 

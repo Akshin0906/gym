@@ -12,10 +12,11 @@
 
 export type PersistStatus = 'persisted' | 'transient' | 'unsupported'
 
-// Remove only the credentials and redirect state owned by the retired client.
+// Remove retired timer state and former wearable client credentials.
 // Retrying at startup is harmless if a browser previously blocked storage.
-export function clearLegacyWearableCredentials(): void {
+export function clearRetiredLocalState(): void {
   for (const key of [
+    'workout-rest-timer',
     'workout-tracker:ouraToken',
     'workout-tracker:ouraTokenExpiresAt',
     'workout-tracker:ouraClientId',

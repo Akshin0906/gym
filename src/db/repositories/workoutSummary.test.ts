@@ -53,7 +53,6 @@ describe('loadWorkoutSummary historical comparisons', () => {
     expect(result.exercises[0].last).toMatchObject({
       kind: 'compared', trend: 'up', top: { weightLbs: 110 },
     })
-    expect(result.bests).toMatchObject([{ kind: 'heaviest', previous: 110 }])
     expect(result.weekly).toEqual([{ muscle: 'chest', today: 1, week: 2 }])
   })
 
@@ -68,7 +67,6 @@ describe('loadWorkoutSummary historical comparisons', () => {
       sessionId: 'a-prior', workingSetDelta: -1, volumeDelta: -100,
     })
     expect(result.exercises[0].last).toMatchObject({ kind: 'compared', top: { weightLbs: 90 } })
-    expect(result.bests).toMatchObject([{ kind: 'heaviest', previous: 95 }])
   })
 
   it('reports first time when the only other completions are simultaneous or later', async () => {
@@ -80,7 +78,6 @@ describe('loadWorkoutSummary historical comparisons', () => {
 
     expect(result.comparison).toBeNull()
     expect(result.exercises[0].last).toEqual({ kind: 'first_time' })
-    expect(result.bests).toEqual([])
     expect(result.weekly).toEqual([{ muscle: 'chest', today: 1, week: 1 }])
   })
 })

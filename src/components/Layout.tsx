@@ -6,9 +6,7 @@ import {
   useRef,
 } from 'react'
 import { Link, useLocation } from 'react-router'
-import { primeAudio } from '../lib/audio'
 import { installAppViewportSizing } from '../lib/visualViewport'
-import { RestTimerBar } from './RestTimerBar'
 
 const TABS = [
   { to: '/', label: 'Today' },
@@ -129,14 +127,6 @@ export function Layout({ children }: { children: ReactNode }) {
   const mainRef = useRef<HTMLElement>(null)
   const title = useMemo(() => routeTitle(pathname), [pathname])
 
-  useEffect(() => {
-    // Persistent (not once) so the AudioContext is re-resumed on every tap.
-    // iOS suspends it on background; a one-shot prime would go silent after that.
-    const handler = () => primeAudio()
-    document.addEventListener('pointerdown', handler)
-    return () => document.removeEventListener('pointerdown', handler)
-  }, [])
-
   useLayoutEffect(() => installAppViewportSizing(), [])
 
   useLayoutEffect(() => {
@@ -175,7 +165,6 @@ export function Layout({ children }: { children: ReactNode }) {
       >
         {children}
       </main>
-      <RestTimerBar coachMode={isCoach} />
       {!hideTabs && (
         <nav aria-label="Primary" className="app-dock">
           <div className="app-tabs">

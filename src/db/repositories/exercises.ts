@@ -4,7 +4,6 @@ import type { Exercise, ExerciseMeasurement, MuscleGroup } from '../types'
 import { normalizedExerciseName } from '../../lib/exerciseName'
 import { isDumbbellCount, isLoadConvention } from '../../lib/measurement'
 import { normalizeSecondaryMuscles } from '../../lib/muscles'
-import { isValidRestSeconds } from '../../lib/restTimer'
 import { mutateLocalData } from './syncState'
 
 export interface ExerciseInput {
@@ -12,7 +11,8 @@ export interface ExerciseInput {
   primaryMuscle: MuscleGroup
   secondaryMuscles: MuscleGroup[]
   notes: string
-  defaultRestSeconds: number
+  // Legacy field retained for backup and Coach payload compatibility.
+  defaultRestSeconds?: number
   hiddenFromLibrary: boolean
   measurement?: ExerciseMeasurement
 }
@@ -46,7 +46,8 @@ function validatedInput(input: ExerciseInput): {
 } {
   const name = input.name.trim()
   if (!name) throw new Error('Name is required')
-  if (!isValidRestSeconds(input.defaultRestSeconds)) {
+  const legacyRest = input.defaultRestSeconds
+  if (legacyRest !== undefined && (!Number.isInteger(legacyRest) || legacyRest < 1 || legacyRest > 3_600)) {
     throw new Error('Rest must be a whole number from 1 to 3600 seconds')
   }
   if (
@@ -104,6 +105,7 @@ export async function createCustomExercise(
     if (existing) throw new DuplicateExerciseNameError(existing.name)
     await db.exercises.add({
       ...input,
+      defaultRestSeconds: input.defaultRestSeconds ?? 120,
       ...measurementPatch(input),
       name,
       normalizedName,
@@ -138,6 +140,7 @@ export async function updateExercise(
     const next: Exercise = {
       ...current,
       ...input,
+      defaultRestSeconds: input.defaultRestSeconds ?? current.defaultRestSeconds,
       name,
       normalizedName,
       secondaryMuscles: normalizeSecondaryMuscles(

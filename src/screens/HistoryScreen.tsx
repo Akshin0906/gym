@@ -22,7 +22,6 @@ import { deleteSession, listSessionsDesc } from '../db/repositories/sessions'
 import type { WorkoutSession } from '../db/types'
 import { relativeOrAbsolute } from '../lib/dates'
 import { useActiveWorkout } from '../store/activeWorkout'
-import { useTimer } from '../store/timer'
 import '../planning.css'
 
 type View = 'list' | 'calendar'
@@ -32,7 +31,6 @@ export function HistoryScreen() {
   const [view, setView] = useState<View>('list')
   const [error, setError] = useState<string | null>(null)
   const { sessionId: activeSessionId, setActiveSession } = useActiveWorkout()
-  const stopRest = useTimer((s) => s.stop)
 
   useEffect(() => {
     void listSessionsDesc()
@@ -49,7 +47,6 @@ export function HistoryScreen() {
       try {
         await deleteSession(id)
         if (activeSessionId === id) {
-          stopRest()
           setActiveSession(null)
         }
         setSessions((prev) =>
@@ -59,7 +56,7 @@ export function HistoryScreen() {
         setError(caught instanceof Error ? caught.message : String(caught))
       }
     },
-    [activeSessionId, setActiveSession, stopRest],
+    [activeSessionId, setActiveSession],
   )
 
   return (

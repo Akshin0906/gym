@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clearLegacyWearableCredentials } from './storage'
+import { clearRetiredLocalState } from './storage'
 
-describe('retired device credentials', () => {
+describe('retired local state', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('only discards the former client’s four keys and is safe to repeat', () => {
+  it('only discards retired keys and is safe to repeat', () => {
     const retained = [
       'workout-tracker:cloudAuthPaired',
       'workout-tracker:cloudSyncStatus',
@@ -13,14 +13,15 @@ describe('retired device credentials', () => {
     ]
     const keys = new Set([
       ...retained,
+      'workout-rest-timer',
       'workout-tracker:ouraToken',
       'workout-tracker:ouraTokenExpiresAt',
       'workout-tracker:ouraClientId',
       'workout-tracker:ouraOAuthState',
     ])
     vi.stubGlobal('localStorage', { removeItem: (key: string) => keys.delete(key) })
-    clearLegacyWearableCredentials()
-    clearLegacyWearableCredentials()
+    clearRetiredLocalState()
+    clearRetiredLocalState()
     expect([...keys]).toEqual(retained)
   })
 
@@ -28,6 +29,6 @@ describe('retired device credentials', () => {
     vi.stubGlobal('localStorage', {
       removeItem() { throw new Error('Storage unavailable') },
     })
-    expect(clearLegacyWearableCredentials).not.toThrow()
+    expect(clearRetiredLocalState).not.toThrow()
   })
 })

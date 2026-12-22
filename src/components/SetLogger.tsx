@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Pencil, Timer, Trash2, X } from 'lucide-react'
+import { Check, Pencil, Trash2, X } from 'lucide-react'
 import {
   deleteSet,
   logSet,
   restoreSet,
   updateSet,
 } from '../db/repositories/sessions'
-import { vibrate } from '../lib/audio'
+import { vibrate } from '../lib/haptics'
 import {
   LOAD_CONVENTION_SHORT_LABELS,
   allowsZeroLoad,
@@ -34,11 +34,9 @@ interface Props {
   exerciseId: string
   existingSets: LoggedSet[]
   previousSets: LoggedSet[]
-  defaultRestSeconds: number
   exercise?: Pick<Exercise, 'name' | 'isCustom' | 'measurement'>
   snapshot?: Pick<SessionExerciseSnapshot, 'loadConvention' | 'dumbbellCount'>
   onChange: () => void
-  onStartRest?: (seconds: number, loggedSetCount: number) => void
   onDraftChange?: (draftId: string, dirty: boolean) => void
 }
 
@@ -61,11 +59,9 @@ export function SetLogger({
   exerciseId,
   existingSets,
   previousSets,
-  defaultRestSeconds,
   exercise,
   snapshot,
   onChange,
-  onStartRest,
   onDraftChange,
 }: Props) {
   // Match logSet: a new entry follows the session plan, or the exercise when
@@ -198,12 +194,10 @@ export function SetLogger({
         }
         prior={compareRows ? previousSets[existingSets.length] ?? null : undefined}
         previousSet={lastWorkingHere ?? lastWorkingPrevious}
-        defaultRestSeconds={defaultRestSeconds}
         loadConvention={loadConvention}
         dumbbellCount={dumbbellCount}
         singleArm={singleArm}
         onLogged={onChange}
-        onStartRest={onStartRest}
         onDraftChange={onDraftChange}
       />
 
@@ -492,12 +486,10 @@ function NewSetRow({
   nextSetNumber,
   prior,
   previousSet,
-  defaultRestSeconds,
   loadConvention,
   dumbbellCount,
   singleArm,
   onLogged,
-  onStartRest,
   onDraftChange,
 }: {
   sessionId: string
@@ -505,12 +497,10 @@ function NewSetRow({
   nextSetNumber: number
   prior?: LoggedSet | null
   previousSet: LoggedSet | null
-  defaultRestSeconds: number
   loadConvention: LoadConvention
   dumbbellCount?: DumbbellCount
   singleArm: boolean
   onLogged: () => void
-  onStartRest?: (seconds: number, loggedSetCount: number) => void
   onDraftChange?: (draftId: string, dirty: boolean) => void
 }) {
   const [w, setW] = useState(previousSet ? String(previousSet.weightLbs) : '')
@@ -519,13 +509,8 @@ function NewSetRow({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const repsPerArm = singleArm && loadConvention === 'per_dumbbell' && dumbbellCount === 2
-  const committedSetCountRef = useRef(nextSetNumber - 1)
   const committedDraftRef = useRef({ w, r, rpe })
   const draftDirty = isNewSetDraftDirty({ w, r, rpe }, committedDraftRef.current)
-
-  useEffect(() => {
-    committedSetCountRef.current = nextSetNumber - 1
-  }, [nextSetNumber])
 
   useEffect(() => {
     const draftId = `new:${exerciseId}`
@@ -538,7 +523,7 @@ function NewSetRow({
     setBusy(true)
     setError(null)
     try {
-      const result = await logSet({
+      await logSet({
         sessionId,
         exerciseId,
         weightLbs: Number(w),
@@ -550,12 +535,7 @@ function NewSetRow({
       vibrate(10)
       committedDraftRef.current = { w, r, rpe: '' }
       setRpe('')
-      // Update synchronously before the IndexedDB refresh/rerender. A fast tap
-      // on Start Rest must see the just-committed final set.
-      committedSetCountRef.current = result.setNumber
       onLogged()
-      // Rest timer does NOT auto-start on log — start it manually with the
-      // Timer button below. (onStartRest is still wired to that button.)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -607,19 +587,6 @@ function NewSetRow({
         >
           <Check size={18} strokeWidth={2.5} /> Log set
         </button>
-        {onStartRest && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              onStartRest(defaultRestSeconds, committedSetCountRef.current)
-            }
-            aria-label={`Start ${defaultRestSeconds}s rest`}
-            className="btn-secondary text-sm px-3"
-          >
-            <Timer size={16} /> {defaultRestSeconds}s
-          </button>
-        )}
       </div>
     </form>
   )

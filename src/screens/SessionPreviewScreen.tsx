@@ -21,7 +21,6 @@ import type {
   TemplateExercise,
 } from '../db/types'
 import { useActiveWorkout } from '../store/activeWorkout'
-import { useTimer } from '../store/timer'
 import '../planning.css'
 
 interface Data {
@@ -34,7 +33,6 @@ export function SessionPreviewScreen() {
   const { templateId } = useParams<{ templateId: string }>()
   const navigate = useNavigate()
   const { setActiveSession } = useActiveWorkout()
-  const stopRest = useTimer((s) => s.stop)
   const [data, setData] = useState<Data | null>(null)
   const [notFound, setNotFound] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
@@ -89,7 +87,6 @@ export function SessionPreviewScreen() {
           setStarting(false)
           return
         }
-        stopRest()
         id = await startSession(data.template, data.program, {
           resolveExisting: true,
         })

@@ -547,10 +547,6 @@ function CustomExerciseFields({
           ? action.secondaryMuscles.map((muscle) => MUSCLE_LABEL[muscle]).join(', ')
           : 'None'}
       </dd>
-      <dt className="text-[var(--color-fg-faint)]">Default rest</dt>
-      <dd className="text-right text-[var(--color-fg)]">
-        {action.defaultRestSeconds} seconds
-      </dd>
       <dt className="col-span-2 mt-1 border-t border-[var(--color-border)] pt-2 text-[var(--color-fg-faint)]">
         Notes
       </dt>

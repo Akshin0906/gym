@@ -36,7 +36,7 @@ export async function loadWorkoutSummary(
   const otherSessionIds = new Set<string>()
   const otherSessions = new Map<string, WorkoutSession>()
 
-  // 1. Full history of every exercise worked today (top sets, bests).
+  // 1. Full history of every exercise worked today (top sets).
   const histories = await Promise.all(
     workedExerciseIds.map((id) => getAllSetsForExercise(id)),
   )

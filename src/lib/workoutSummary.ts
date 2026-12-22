@@ -57,19 +57,6 @@ export interface ExerciseTopSetRow {
   last: LastTopSet
 }
 
-export type BestKind = 'heaviest' | 'most_reps_at_weight'
-
-export interface ExerciseBest {
-  exerciseId: string
-  exerciseName: string
-  kind: BestKind
-  // Today's set that earned it.
-  set: TopSet
-  // Heaviest: the earlier hardest weight. Most reps: the earlier max reps at
-  // exactly `set.weightLbs`.
-  previous: number
-}
-
 export interface SessionComparison {
   sessionId: string
   sessionName: string
@@ -104,7 +91,6 @@ export interface WorkoutSummary {
   programName: string | null
   facts: WorkoutFacts
   comparison: SessionComparison | null
-  bests: ExerciseBest[]
   exercises: ExerciseTopSetRow[]
   firstTimeCount: number
   unfinishedSetTotal: number
@@ -327,9 +313,8 @@ export function buildWorkoutSummary(input: WorkoutSummaryInput): WorkoutSummary 
     }
   }
 
-  // ---- Per-exercise top sets and bests ----
+  // ---- Per-exercise top sets ----
   const rows: ExerciseTopSetRow[] = []
-  const bests: ExerciseBest[] = []
   for (const row of attainment.exercises) {
     if (row.workingSets === 0) continue
     const snapshot = snapshotRow(session, row.exerciseId)
@@ -379,30 +364,6 @@ export function buildWorkoutSummary(input: WorkoutSummaryInput): WorkoutSummary 
       today,
       last,
     })
-
-    if (convention === null || today === null) continue
-    // Every earlier working set measured exactly the same way, each read with
-    // its own frozen convention.
-    const comparable: LoggedSet[] = []
-    for (const [sessionId, list] of earlierBySession) {
-      const earlierSession = history.get(sessionId)
-      const snap = earlierSession
-        ? snapshotRow(earlierSession, row.exerciseId)
-        : undefined
-      for (const set of list) {
-        if (
-          loadConventionsComparableForProgression(
-            resolveSetLoadConvention(set, snap),
-            convention,
-          )
-        ) {
-          comparable.push(set)
-        }
-      }
-    }
-    if (comparable.length === 0) continue
-    const best = bestFor(row.exerciseId, row.exerciseName, today, todayWorking, comparable, convention)
-    if (best) bests.push(best)
   }
 
   // ---- This week so far ----
@@ -449,7 +410,6 @@ export function buildWorkoutSummary(input: WorkoutSummaryInput): WorkoutSummary 
     programName: session.programName,
     facts,
     comparison,
-    bests,
     exercises: rows,
     firstTimeCount: rows.filter((r) => r.last.kind === 'first_time').length,
     unfinishedSetTotal: attainment.unfinishedSetTotal ?? 0,
@@ -460,95 +420,12 @@ export function buildWorkoutSummary(input: WorkoutSummaryInput): WorkoutSummary 
   }
 }
 
-function bestFor(
-  exerciseId: string,
-  exerciseName: string,
-  today: TopSet,
-  todayWorking: LoggedSet[],
-  earlier: LoggedSet[],
-  convention: LoadConvention,
-): ExerciseBest | null {
-  let hardestEarlier = earlier[0].weightLbs
-  for (const set of earlier) {
-    if (compareWeight(set.weightLbs, hardestEarlier, convention) > 0) {
-      hardestEarlier = set.weightLbs
-    }
-  }
-  if (compareWeight(today.weightLbs, hardestEarlier, convention) > 0) {
-    return {
-      exerciseId,
-      exerciseName,
-      kind: 'heaviest',
-      set: today,
-      previous: hardestEarlier,
-    }
-  }
-
-  const earlierMaxReps = new Map<number, number>()
-  for (const set of earlier) {
-    earlierMaxReps.set(
-      set.weightLbs,
-      Math.max(earlierMaxReps.get(set.weightLbs) ?? 0, set.reps),
-    )
-  }
-  const todayMaxReps = new Map<number, number>()
-  for (const set of todayWorking) {
-    todayMaxReps.set(
-      set.weightLbs,
-      Math.max(todayMaxReps.get(set.weightLbs) ?? 0, set.reps),
-    )
-  }
-  let pick: { weight: number; reps: number; was: number } | null = null
-  for (const [weight, reps] of todayMaxReps) {
-    const was = earlierMaxReps.get(weight)
-    if (was === undefined || reps <= was) continue
-    if (pick === null || compareWeight(weight, pick.weight, convention) > 0) {
-      pick = { weight, reps, was }
-    }
-  }
-  if (pick === null) return null
-  return {
-    exerciseId,
-    exerciseName,
-    kind: 'most_reps_at_weight',
-    set: { weightLbs: pick.weight, reps: pick.reps, convention },
-    previous: pick.was,
-  }
-}
-
-// ---- Wording helpers shared by the component and its tests ----
-
-export function formatLoad(weightLbs: number, convention: LoadConvention): string {
-  if (convention === 'bodyweight' && weightLbs === 0) return 'bodyweight'
-  if (convention === 'machine_setting') return `setting ${weightLbs}`
-  if (convention === 'bodyweight') return `${weightLbs} lb added`
-  if (convention === 'assistance') return `${weightLbs} lb assist`
-  if (convention === 'per_dumbbell') return `${weightLbs} lb/dumbbell`
-  return `${weightLbs} lb`
-}
-
 export function formatTopSet(top: TopSet): string {
   const weight =
     top.convention === 'bodyweight' && top.weightLbs === 0
       ? 'BW'
       : String(top.weightLbs)
   return `${weight} × ${top.reps}`
-}
-
-export function bestTitle(best: ExerciseBest): string {
-  if (best.kind === 'heaviest') {
-    return best.set.convention === 'assistance'
-      ? 'Least assistance so far'
-      : 'Heaviest set so far'
-  }
-  return `Most reps at ${formatLoad(best.set.weightLbs, best.set.convention)}`
-}
-
-export function bestPrevious(best: ExerciseBest): string {
-  if (best.kind === 'heaviest') {
-    return `was ${formatLoad(best.previous, best.set.convention)}`
-  }
-  return `was ${best.previous} ${best.previous === 1 ? 'rep' : 'reps'}`
 }
 
 const MINUS = '−'

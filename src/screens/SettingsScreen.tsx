@@ -51,7 +51,6 @@ import {
   type StorageUsage,
 } from '../lib/storage'
 import { useActiveWorkout } from '../store/activeWorkout'
-import { useTimer } from '../store/timer'
 
 
 export function SettingsScreen() {
@@ -108,7 +107,6 @@ export function SettingsScreen() {
       const text = await file.text()
       const result = await importPayload(text)
       useActiveWorkout.getState().setActiveSession(null)
-      useTimer.getState().stop()
       const totals = Object.entries(result.imported)
         .map(([k, n]) => `${n} ${k}`)
         .join(', ')
@@ -522,7 +520,6 @@ function CloudRestoreControl({
     try {
       await restoreCloudSnapshot(snapshot, { deviceBackupSaved: backupSaved })
       useActiveWorkout.getState().setActiveSession(null)
-      useTimer.getState().stop()
       if (mounted.current) onRestored('Cloud snapshot restored to this device.')
     } catch (err) {
       if (mounted.current) setError(err instanceof Error ? err.message : String(err))

@@ -47,6 +47,7 @@ describe('dumbbell count in the exercise editor', () => {
   it('starts at 2 when switched to per dumbbell, saves the choice, and drops it for another unit', async () => {
     const user = userEvent.setup()
     const id = await renderEditor()
+    expect(screen.queryByLabelText(/default rest/i)).toBeNull()
     expect(screen.queryByRole('group', { name: 'Dumbbells per set' })).toBeNull()
 
     await user.selectOptions(unitSelect(), 'per_dumbbell')

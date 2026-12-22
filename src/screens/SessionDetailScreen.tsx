@@ -21,13 +21,11 @@ import type {
 import { relativeOrAbsolute } from '../lib/dates'
 import { buildSessionAttainment } from '../lib/plannedVsPerformed'
 import { useActiveWorkout } from '../store/activeWorkout'
-import { useTimer } from '../store/timer'
 
 export function SessionDetailScreen() {
   const { sessionId } = useParams<{ sessionId: string }>()
   const navigate = useNavigate()
   const { sessionId: activeSessionId, setActiveSession } = useActiveWorkout()
-  const stopRest = useTimer((s) => s.stop)
   const [session, setSession] = useState<WorkoutSession | null>(null)
   const [sets, setSets] = useState<LoggedSet[]>([])
   const [exMap, setExMap] = useState<Map<string, Exercise>>(new Map())
@@ -75,7 +73,6 @@ export function SessionDetailScreen() {
     if (!confirm('Delete this whole session?')) return
     await deleteSession(session.id)
     if (activeSessionId === session.id) {
-      stopRest()
       setActiveSession(null)
     }
     navigate('/history')
@@ -181,7 +178,6 @@ export function SessionDetailScreen() {
                   exerciseId={ex.id}
                   existingSets={existing}
                   previousSets={[]}
-                  defaultRestSeconds={ex.defaultRestSeconds}
                   exercise={ex}
                   snapshot={session.exerciseSnapshot.find((row) => row.exerciseId === ex.id)}
                   onChange={() => void load()}

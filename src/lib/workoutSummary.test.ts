@@ -8,8 +8,6 @@ import type {
   WorkoutSession,
 } from '../db/types'
 import {
-  bestPrevious,
-  bestTitle,
   buildWorkoutSummary,
   durationDeltaText,
   durationMinutes,
@@ -419,7 +417,7 @@ describe('buildWorkoutSummary — same-template comparison', () => {
   })
 })
 
-describe('buildWorkoutSummary — top sets and bests', () => {
+describe('buildWorkoutSummary — top sets', () => {
   it('marks every exercise as first time when there is no history', () => {
     const today = session('today', WED, 30)
     const summary = build(today, [
@@ -431,10 +429,9 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       'first_time',
     ])
     expect(summary.firstTimeCount).toBe(2)
-    expect(summary.bests).toEqual([])
   })
 
-  it('awards "heaviest set so far" when the top weight beats every earlier weight', () => {
+  it('compares a heavier top set with the previous session', () => {
     const old = session('old', LAST_WEEK - 3 * 24 * 60 * MIN, 50)
     const prev = session('prev', LAST_WEEK, 50)
     const today = session('today', WED, 50)
@@ -453,14 +450,11 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       top: { weightLbs: 65, reps: 10 },
       trend: 'up',
     })
-    expect(summary.bests).toHaveLength(1)
-    expect(summary.bests[0]).toMatchObject({ kind: 'heaviest', previous: 65 })
-    expect(bestTitle(summary.bests[0])).toBe('Heaviest set so far')
-    expect(bestPrevious(summary.bests[0])).toBe('was 65 lb')
-    expect(formatTopSet(summary.bests[0].set)).toBe('70 × 9')
+    expect(summary).not.toHaveProperty('bests')
+    expect(formatTopSet(row.today!)).toBe('70 × 9')
   })
 
-  it('awards "most reps at W" only for a weight that exists in history, picking the hardest', () => {
+  it('compares reps at the same load with the latest session', () => {
     const old = session('old', LAST_WEEK - 3 * 24 * 60 * MIN, 50)
     const prev = session('prev', LAST_WEEK, 50)
     const today = session('today', WED, 50)
@@ -469,7 +463,6 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       [
         set(today, 'bench', 185, 8),
         set(today, 'bench', 175, 12),
-        // Not in history, so it can never be a "most reps at" weight.
         set(today, 'bench', 180, 20),
       ],
       {
@@ -486,18 +479,10 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       top: { weightLbs: 185, reps: 7 },
       trend: 'up',
     })
-    expect(summary.bests).toHaveLength(1)
-    const best = summary.bests[0]
-    expect(best).toMatchObject({
-      kind: 'most_reps_at_weight',
-      set: { weightLbs: 185, reps: 8 },
-      previous: 7,
-    })
-    expect(bestTitle(best)).toBe('Most reps at 185 lb')
-    expect(bestPrevious(best)).toBe('was 7 reps')
+    expect(summary).not.toHaveProperty('bests')
   })
 
-  it('gives no best when nothing beats history, and trends down neutrally', () => {
+  it('shows a downward trend when performance decreases', () => {
     const prev = session('prev', LAST_WEEK, 50)
     const today = session('today', WED, 50)
     const summary = build(today, [set(today, 'fly', 40, 12)], {
@@ -505,10 +490,9 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       sets: [set(prev, 'fly', 40, 13)],
     })
     expect(summary.exercises[0].last).toMatchObject({ trend: 'down' })
-    expect(summary.bests).toEqual([])
   })
 
-  it('never awards a best to a first-time exercise', () => {
+  it('marks a new exercise separately from a returning one', () => {
     const prev = session('prev', LAST_WEEK, 50)
     const today = session('today', WED, 50)
     const summary = build(
@@ -516,14 +500,13 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       [set(today, 'pulldown', 120, 10), set(today, 'curl', 200, 10)],
       { sessions: [prev], sets: [set(prev, 'pulldown', 110, 10)] },
     )
-    expect(summary.bests.map((b) => b.exerciseId)).toEqual(['pulldown'])
     expect(
       summary.exercises.find((r) => r.exerciseId === 'curl')?.last.kind,
     ).toBe('first_time')
     expect(summary.firstTimeCount).toBe(1)
   })
 
-  it('does not compare across units: different-unit history gives no trend and no best', () => {
+  it('does not compare across units: different-unit history gives no trend', () => {
     const prev = session('prev', LAST_WEEK, 50)
     const today = session('today', WED, 50)
     const summary = build(today, [set(today, 'db-press', 80, 10)], {
@@ -531,7 +514,6 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       sets: [set(prev, 'db-press', 40, 10, { convention: 'per_dumbbell' })],
     })
     expect(summary.exercises[0].last).toEqual({ kind: 'different_unit' })
-    expect(summary.bests).toEqual([])
   })
 
   it('treats an unrecorded legacy unit as different from an explicit total', () => {
@@ -542,7 +524,6 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       sets: [set(prev, 'bench', 100, 10, { convention: null })],
     })
     expect(summary.exercises[0].last).toEqual({ kind: 'different_unit' })
-    expect(summary.bests).toEqual([])
   })
 
   it('reads an old set by its frozen snapshot convention, never the exercise today', () => {
@@ -566,7 +547,7 @@ describe('buildWorkoutSummary — top sets and bests', () => {
     expect(summary.exercises[0].last).toEqual({ kind: 'different_unit' })
   })
 
-  it('gives an exercise with mixed units today no comparison and no best', () => {
+  it('gives an exercise with mixed units today no comparison', () => {
     const prev = session('prev', LAST_WEEK, 50)
     const today = session('today', WED, 50)
     const summary = build(
@@ -582,10 +563,9 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       today: null,
       last: { kind: 'not_comparable' },
     })
-    expect(summary.bests).toEqual([])
   })
 
-  it('inverts assistance: less assistance is harder, trends up and is the best', () => {
+  it('inverts assistance: less assistance is harder, trends up', () => {
     const prev = session('prev', LAST_WEEK, 50)
     const today = session('today', WED, 50)
     const assist = { convention: 'assistance' as const }
@@ -607,9 +587,6 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       top: { weightLbs: 50, reps: 8 },
       trend: 'up',
     })
-    expect(summary.bests[0]).toMatchObject({ kind: 'heaviest', previous: 50 })
-    expect(bestTitle(summary.bests[0])).toBe('Least assistance so far')
-    expect(bestPrevious(summary.bests[0])).toBe('was 50 lb assist')
   })
 
   it('trends down when assistance went up', () => {
@@ -621,10 +598,9 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       sets: [set(prev, 'dip', 50, 8, assist)],
     })
     expect(summary.exercises[0].last).toMatchObject({ trend: 'down' })
-    expect(summary.bests).toEqual([])
   })
 
-  it('words a bodyweight rep best at zero added load as "at bodyweight"', () => {
+  it('formats a bodyweight set at zero added load', () => {
     const prev = session('prev', LAST_WEEK, 50)
     const today = session('today', WED, 50)
     const bw = { convention: 'bodyweight' as const }
@@ -632,11 +608,10 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       sessions: [prev],
       sets: [set(prev, 'pullup', 0, 10, bw)],
     })
-    expect(bestTitle(summary.bests[0])).toBe('Most reps at bodyweight')
-    expect(formatTopSet(summary.bests[0].set)).toBe('BW × 12')
+    expect(formatTopSet(summary.exercises[0].today!)).toBe('BW × 12')
   })
 
-  it('ignores warm-up sets for top sets, history and bests', () => {
+  it('ignores warm-up sets for top sets and history', () => {
     const prev = session('prev', LAST_WEEK, 50)
     const today = session('today', WED, 50)
     const summary = build(
@@ -648,7 +623,6 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       {
         sessions: [prev],
         sets: [
-          // A heavier warm-up single in history must not block a best.
           set(prev, 'squat', 300, 1, { kind: 'warmup' }),
           set(prev, 'squat', 215, 5),
         ],
@@ -659,7 +633,6 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       today: { weightLbs: 225, reps: 5 },
       last: { kind: 'compared', top: { weightLbs: 215, reps: 5 } },
     })
-    expect(summary.bests[0]).toMatchObject({ kind: 'heaviest', previous: 215 })
   })
 
   it('treats an exercise with only warm-ups earlier as first time', () => {
@@ -670,7 +643,6 @@ describe('buildWorkoutSummary — top sets and bests', () => {
       sets: [set(prev, 'squat', 135, 5, { kind: 'warmup' })],
     })
     expect(summary.exercises[0].last.kind).toBe('first_time')
-    expect(summary.bests).toEqual([])
   })
 })
 

@@ -184,6 +184,7 @@ describe('Post-workout flow (browser)', () => {
       screen.getByText('Above expected · Effort 7 · Pain, reduced or modified it'),
     ).toBeTruthy()
     expect(screen.getByText('Top sets')).toBeTruthy()
+    expect(screen.queryByText('Bests today')).toBeNull()
     expect(screen.getByRole('img', { name: 'Up from last time' })).toBeTruthy()
     expect(screen.getByText('1 planned set wasn’t logged')).toBeTruthy()
     expect(screen.getByText('Lower A')).toBeTruthy()

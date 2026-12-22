@@ -79,7 +79,6 @@ describe('SetLogger (browser)', () => {
           snapshot={{ loadConvention: 'per_dumbbell', dumbbellCount: 2 }}
           existingSets={[existingSet]}
           previousSets={[]}
-          defaultRestSeconds={75}
           onChange={vi.fn()}
         />,
       )
@@ -106,7 +105,6 @@ describe('SetLogger (browser)', () => {
         snapshot={{ loadConvention: 'per_dumbbell', dumbbellCount: 2 }}
         existingSets={[planOnly]}
         previousSets={[]}
-        defaultRestSeconds={75}
         onChange={vi.fn()}
       />,
     )
@@ -130,7 +128,6 @@ describe('SetLogger (browser)', () => {
         snapshot={{ loadConvention: 'assistance' }}
         existingSets={[planOnly]}
         previousSets={[]}
-        defaultRestSeconds={75}
         onChange={vi.fn()}
       />,
     )
@@ -159,7 +156,6 @@ describe('SetLogger (browser)', () => {
         snapshot={{ loadConvention: 'per_dumbbell', dumbbellCount: 2 }}
         existingSets={[]}
         previousSets={[]}
-        defaultRestSeconds={75}
         onChange={vi.fn()}
       />,
     )
@@ -185,7 +181,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={await currentSets(exerciseId)}
         previousSets={[]}
-        defaultRestSeconds={75}
         onChange={onChange}
       />,
     )
@@ -225,7 +220,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={await currentSets(exerciseId)}
         previousSets={[]}
-        defaultRestSeconds={75}
         onChange={vi.fn()}
       />,
     )
@@ -263,7 +257,6 @@ describe('SetLogger (browser)', () => {
         existingSets={existingSets}
         previousSets={[]}
         snapshot={{ loadConvention: 'total' }}
-        defaultRestSeconds={75}
         onChange={onChange}
       />
     )
@@ -281,7 +274,6 @@ describe('SetLogger (browser)', () => {
 
   it('logs a regular set with optional RPE and no warm-up control', async () => {
     const exerciseId = await seed()
-    const onStartRest = vi.fn()
 
     render(
       <SetLogger
@@ -289,8 +281,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={[]}
         previousSets={[]}
-        defaultRestSeconds={75}
-        onStartRest={onStartRest}
         onChange={vi.fn()}
       />,
     )
@@ -308,9 +298,7 @@ describe('SetLogger (browser)', () => {
       expect(sets[0]).toMatchObject({ weightLbs: 20, reps: 12, rpe: null })
       expect(sets[0].setKind ?? 'working').toBe('working')
     })
-    expect(onStartRest).not.toHaveBeenCalled()
-    await userEvent.click(screen.getByRole('button', { name: 'Start 75s rest' }))
-    expect(onStartRest).toHaveBeenCalledWith(75, 1)
+    expect(screen.queryByRole('button', { name: /\brest\b|timer/i })).toBeNull()
   })
 
   it('labels the load field for the session’s measurement', async () => {
@@ -322,7 +310,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={[]}
         previousSets={[]}
-        defaultRestSeconds={75}
         snapshot={{ loadConvention: 'assistance' }}
         onChange={vi.fn()}
       />,
@@ -354,7 +341,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={await currentSets(exerciseId)}
         previousSets={[]}
-        defaultRestSeconds={75}
         snapshot={{ loadConvention: 'assistance' }}
         onChange={vi.fn()}
       />,
@@ -396,7 +382,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={await currentSets(exerciseId)}
         previousSets={[]}
-        defaultRestSeconds={75}
         snapshot={{ loadConvention: 'machine_setting' }}
         onChange={vi.fn()}
       />,
@@ -433,7 +418,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={[]}
         previousSets={previous}
-        defaultRestSeconds={75}
         snapshot={{ loadConvention: 'total' }}
         onChange={vi.fn()}
       />,
@@ -476,7 +460,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={[existing]}
         previousSets={previous}
-        defaultRestSeconds={75}
         snapshot={{ loadConvention: 'total' }}
         onChange={vi.fn()}
       />,
@@ -512,7 +495,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={[]}
         previousSets={previous}
-        defaultRestSeconds={75}
         snapshot={{ loadConvention: 'total' }}
         onChange={vi.fn()}
       />,
@@ -562,7 +544,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={[]}
         previousSets={previous}
-        defaultRestSeconds={75}
         snapshot={{ loadConvention: 'total' }}
         onChange={vi.fn()}
       />,
@@ -599,7 +580,6 @@ describe('SetLogger (browser)', () => {
         exerciseId={exerciseId}
         existingSets={[]}
         previousSets={previous}
-        defaultRestSeconds={75}
         snapshot={{ loadConvention: 'total' }}
         onChange={vi.fn()}
       />,

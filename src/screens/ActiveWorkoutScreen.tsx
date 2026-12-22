@@ -32,18 +32,14 @@ import type {
   WorkoutSession,
 } from '../db/types'
 import { syncPendingLocalChanges } from '../lib/cloud'
-import { shouldCompleteExerciseAfterRest } from '../lib/workoutFlow'
 import { countWorkingSets } from '../lib/measurement'
 import { summarizeTonnage } from '../lib/analytics'
 import { useUnsavedChangesWarning } from '../lib/useUnsavedChangesWarning'
 import { useActiveWorkout } from '../store/activeWorkout'
-import { useTimer } from '../store/timer'
 
 export function ActiveWorkoutScreen() {
   const navigate = useNavigate()
   const { sessionId, setActiveSession } = useActiveWorkout()
-  const startRest = useTimer((s) => s.start)
-  const stopRest = useTimer((s) => s.stop)
 
   const [session, setSession] = useState<WorkoutSession | null>(null)
   const [setsBySession, setSetsBySession] = useState<LoggedSet[]>([])
@@ -160,7 +156,6 @@ export function ActiveWorkoutScreen() {
       ? 'Discard this empty workout?'
       : 'End this workout?'
     if (!confirm(message)) return
-    stopRest()
     if (isEmpty) {
       await deleteSession(session.id)
       setActiveSession(null)
@@ -365,23 +360,10 @@ export function ActiveWorkoutScreen() {
           exerciseId={ex.id}
           existingSets={existing}
           previousSets={prev}
-          defaultRestSeconds={ex.defaultRestSeconds}
           exercise={ex}
           snapshot={snap}
           onChange={() => void refreshSets(session.id)}
           onDraftChange={reportSetDraft}
-          onStartRest={(secs) => {
-            startRest(secs, ex.id)
-            // The spec's final-set flow is Log set → Start Rest → next
-            // exercise. Collapse only after the user has had that chance, and
-            // only once the *working* sets meet the target — a warm-up must
-            // never auto-complete a planned exercise.
-            if (
-              shouldCompleteExerciseAfterRest(snap.targetSets, workingCount)
-            ) {
-              markDone(ex.id)
-            }
-          }}
         />
         <button
           type="button"

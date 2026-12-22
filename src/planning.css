@@ -124,7 +124,7 @@ li:nth-child(even) .program-icon[data-status=available] { color: #ffc352; backgr
 .preview-exercises .planning-row { min-height: 75px; padding: 14px 13px }
 .preview-start {
   position: sticky;
-  bottom: calc(var(--tab-bar-height) + var(--timer-offset, 0px));
+  bottom: var(--tab-bar-height);
   padding-block: 24px 12px;
   background: linear-gradient(to top, var(--color-bg) 70%, transparent);
 }

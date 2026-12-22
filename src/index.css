@@ -220,11 +220,6 @@ select {
   scroll-padding-bottom: var(--tab-bar-height);
 }
 main:has(.app-header) { scroll-padding-top: calc(80px + env(safe-area-inset-top, 0px)); }
-main:has(~ .rest-minibar) { --timer-offset: 76px; }
-.with-tabs:has(~ .rest-minibar) {
-  padding-bottom: calc(var(--tab-bar-height) + var(--timer-offset));
-  scroll-padding-bottom: calc(var(--tab-bar-height) + var(--timer-offset));
-}
 .app-dock {
   position: absolute;
   inset: auto 0 0;
@@ -289,38 +284,6 @@ input[type='range'] {
   );
   background-size: 200% 100%;
   animation: skeleton-shimmer 1.4s linear infinite;
-}
-
-/* PR celebration — short gold-tinted highlight on a logged set */
-@keyframes pr-flash {
-  0% {
-    background: oklch(0.7 0.18 90 / 0.25);
-    border-color: oklch(0.78 0.18 90);
-    box-shadow: 0 0 0 3px oklch(0.78 0.18 90 / 0.25);
-  }
-  100% {
-    background: var(--color-surface);
-    border-color: var(--color-border);
-    box-shadow: none;
-  }
-}
-.pr-flash {
-  animation: none;
-  background: oklch(0.7 0.18 90 / 0.16);
-  border-color: oklch(0.78 0.18 90);
-}
-
-.pr-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 9999px;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  color: oklch(0.2 0.06 90);
-  background: oklch(0.82 0.16 90);
 }
 
 @media (prefers-reduced-motion: reduce) {

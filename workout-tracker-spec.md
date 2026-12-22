@@ -26,7 +26,7 @@ A single-user Progressive Web App for logging hypertrophy training. Built to be 
    - **Persistent notes for this exercise** (machine settings, form cues)
    - **Input row** for the current set (weight, reps, RPE)
 4. Log set → row commits, new empty input row appears
-5. After last set: tap "Start Rest" → count-down timer with audible + visual alert when done
+5. After the last set, tap **Done** to collapse the exercise.
 6. Tap next exercise, repeat
 7. End session → session saved to history
 
@@ -53,14 +53,6 @@ A single-user Progressive Web App for logging hypertrophy training. Built to be 
 - Users can add custom exercises
 - Users can edit any exercise (including seed ones — notes especially)
 - Hide an exercise to remove it from pickers without losing history; unhide anytime. No delete.
-
-### Rest timer
-- Per-exercise default rest time (configurable, e.g., 90s for isolation, 180s for compound)
-- Count-down style
-- **Manual start** (tap a button after logging a set)
-- Override target time inline (sometimes I need more)
-- Runs in the background: switching exercises or logging a new set does not stop it. Only manual stop or expiry kills it.
-- When timer hits zero: audible beep + visual flash + haptic if available
 
 ### History & analytics
 - Chronological list of past sessions (calendar view + list view)
@@ -109,7 +101,7 @@ interface Exercise {
   primaryMuscle: MuscleGroup;
   secondaryMuscles: MuscleGroup[];
   notes: string;           // user-editable persistent notes
-  defaultRestSeconds: number;  // e.g., 120
+  defaultRestSeconds: number;  // Legacy backup compatibility
   isCustom: boolean;       // false for seed exercises
   createdAt: number;       // epoch ms
 }
@@ -175,7 +167,7 @@ type MuscleGroup =
 
 1. **Today** (home) — if an in-progress same-day session exists, primary CTA is **Resume**. Otherwise shows the suggested next session from active program, plus "Start an empty workout" fallback.
 2. **Active Workout** — the in-gym screen; list of exercises for the session, tap to expand
-3. **Exercise (in active workout)** — last session's sets, persistent notes, input row, rest timer
+3. **Exercise (in active workout)** — last session's sets, persistent notes, input row
 4. **History** — calendar + list view of past sessions
 5. **Session Detail** — view/edit a past session
 6. **Exercise Detail** — per-exercise history, est. 1RM trend chart
@@ -207,7 +199,7 @@ Coach work:
 4. **Slice 3 — History.** Calendar + list view of past sessions. Drill into a session, view sets, edit/delete sets.
 5. **Slice 4 — Programs.** Create a program with sessions and ordered exercises with target sets/reps. Mark one as active. Archive others.
 6. **Slice 5 — Today + active workout from template.** Home screen suggests next session. Starting a session loads the template. "Last session's sets" displayed prominently per exercise.
-7. **Slice 6 — Rest timer.** Per-exercise default rest seconds. Manual start. Count-down with audio + visual alert.
+7. **Slice 6** — Retired.
 8. **Slice 7 — Analytics.** Per-exercise est. 1RM chart. Weekly volume per muscle group chart.
 9. **Slice 8 — Export / import.** JSON dump and restore.
 10. **Slice 9 — iOS PWA polish.** Apple meta tags, splash screen, status bar style, icons in all sizes. Test "Add to Home Screen" feels native.
@@ -219,7 +211,6 @@ Coach work:
 - `apple-touch-icon` at 180×180
 - Splash screens for common iPhone sizes (use a generator)
 - Theme color matches app background to avoid status-bar mismatch
-- Audio unlock pattern for the rest timer (first user gesture primes `AudioContext`)
 - `display: standalone` in manifest
 
 ## 11. Resolved implementation decisions

@@ -8,10 +8,10 @@
   padding: 10px 14px 24px;
 }
 .active-workout .workout-stack {
-  padding-bottom: calc(var(--tab-bar-height) + var(--timer-offset, 0px) + 24px);
+  padding-bottom: calc(var(--tab-bar-height) + 24px);
 }
 main:has(.active-workout) {
-  scroll-padding-bottom: calc(var(--tab-bar-height) + var(--timer-offset, 0px));
+  scroll-padding-bottom: var(--tab-bar-height);
 }
 .workout-stats {
   display: flex;

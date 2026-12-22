@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronRight,
   Minus,
-  Trophy,
 } from 'lucide-react'
 import { format } from 'date-fns'
 import { Header } from './Header'
@@ -26,8 +25,6 @@ import { LOAD_CONVENTION_SHORT_LABELS } from '../lib/measurement'
 import { MUSCLE_COLORS, MUSCLE_LABEL } from '../lib/muscles'
 import { UNFINISHED_WORK_REASON_LABELS } from '../lib/unfinishedWork'
 import {
-  bestPrevious,
-  bestTitle,
   durationDeltaText,
   formatTopSet,
   isPositiveVolumeDelta,
@@ -379,54 +376,6 @@ function SummaryBody({
           </p>
         )}
       </div>
-
-      {summary.bests.length > 0 && (
-        <section className="card p-4 space-y-3" aria-labelledby="bests-title">
-          <div className="flex items-center justify-between">
-            <h2
-              id="bests-title"
-              className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-accent)]"
-            >
-              Bests today
-            </h2>
-            <span className="min-w-[22px] h-[22px] px-[7px] rounded-full bg-[var(--color-accent-soft)] text-xs font-bold flex items-center justify-center nums">
-              {summary.bests.length}
-            </span>
-          </div>
-          <ul className="divide-y divide-[var(--color-border)]">
-            {summary.bests.map((best) => (
-              <li
-                key={best.exerciseId}
-                className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
-              >
-                <span className="w-9 h-9 shrink-0 rounded-[10px] bg-[var(--color-accent-soft)] grid place-items-center">
-                  <Trophy
-                    size={18}
-                    aria-hidden
-                    className="text-[var(--color-accent)]"
-                  />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[15px] font-semibold leading-tight">
-                    {best.exerciseName}
-                  </p>
-                  <p className="mt-0.5 text-[13px] text-[var(--color-fg-dim)] nums">
-                    {bestTitle(best)}
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="text-[17px] font-bold nums">
-                    {formatTopSet(best.set)}
-                  </p>
-                  <p className="mt-0.5 text-xs text-[var(--color-fg-faint)] nums">
-                    {bestPrevious(best)}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       {summary.exercises.length > 0 && (
         <section className="card px-4 pt-4 pb-1" aria-labelledby="topsets-title">

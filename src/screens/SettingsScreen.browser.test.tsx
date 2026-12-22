@@ -9,7 +9,6 @@ import { buildExportPayload } from '../db/repositories/exportImport'
 import { startSession } from '../db/repositories/sessions'
 import { hasPendingLocalChanges } from '../db/repositories/syncState'
 import { useActiveWorkout } from '../store/activeWorkout'
-import { useTimer } from '../store/timer'
 import { SettingsScreen } from './SettingsScreen'
 
 vi.mock('../components/ReleaseSection', () => ({ ReleaseSection: () => null }))
@@ -58,7 +57,6 @@ describe('Settings cloud restore', () => {
     localStorage.clear()
     await Promise.all(db.tables.map((table) => table.clear()))
     useActiveWorkout.getState().setActiveSession(null)
-    useTimer.getState().stop()
   })
   afterEach(() => vi.unstubAllGlobals())
 
@@ -84,7 +82,6 @@ describe('Settings cloud restore', () => {
     const { cloudWorkoutId } = await stubCloud(true)
     const localWorkoutId = await startSession(null, null)
     useActiveWorkout.getState().setActiveSession(localWorkoutId)
-    useTimer.setState({ exerciseId: 'local-exercise', expiresAt: updatedAt })
     const user = userEvent.setup()
     renderSettings()
     const restore = await screen.findByRole('button', { name: 'Restore from cloud' })
@@ -95,14 +92,12 @@ describe('Settings cloud restore', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(await db.workoutSessions.toCollection().primaryKeys()).toEqual([localWorkoutId])
     expect(useActiveWorkout.getState().sessionId).toBe(localWorkoutId)
-    expect(useTimer.getState().exerciseId).toBe('local-exercise')
     await user.click(restore)
     dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Replace local data' }))
     await screen.findByText('Cloud snapshot restored to this device.')
     expect(await db.workoutSessions.toCollection().primaryKeys()).toEqual([cloudWorkoutId])
     expect(useActiveWorkout.getState().sessionId).toBeNull()
-    expect(useTimer.getState().expiresAt).toBeNull()
   })
 
   it('reports an unavailable snapshot, preserves local data, and permits a retry', async () => {

@@ -34,7 +34,22 @@ describe('exercise muscle normalization', () => {
     ).rejects.toThrow('Exercise not found')
   })
 
-  it('rejects timer defaults that cannot survive persistence', async () => {
+  it('preserves legacy exercise metadata when editing without it', async () => {
+    const input = {
+      name: 'Press',
+      primaryMuscle: 'chest' as const,
+      secondaryMuscles: [],
+      notes: '',
+      hiddenFromLibrary: false,
+    }
+    const id = await createCustomExercise({ ...input, defaultRestSeconds: 210 })
+    await updateExercise(id, { ...input, name: 'Bench Press' })
+    expect((await db.exercises.get(id))?.defaultRestSeconds).toBe(210)
+    const fresh = await createCustomExercise(input)
+    expect((await db.exercises.get(fresh))?.defaultRestSeconds).toBe(120)
+  })
+
+  it('rejects malformed legacy exercise metadata', async () => {
     const base = {
       name: 'Invalid Timer Exercise',
       primaryMuscle: 'back' as const,
