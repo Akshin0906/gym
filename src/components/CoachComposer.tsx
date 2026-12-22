@@ -1,8 +1,7 @@
-import { ArrowUp, Sparkles } from 'lucide-react'
+import { ArrowUp } from 'lucide-react'
 import { useRef, useState } from 'react'
 import {
   COACH_MODEL,
-  COACH_REASONING_EFFORT_LABELS,
   COACH_REQUEST_REASONING_EFFORT,
   type CoachRequestReasoningEffort,
 } from '../lib/chatTypes'
@@ -40,8 +39,6 @@ export function CoachComposer({
     const trimmed = text.trim()
     if (!trimmed || disabled) return
     try {
-      // Every new message runs at the single supported effort. There is no
-      // quiet downgrade path, so there is nothing here to choose.
       await onSend(trimmed, COACH_REQUEST_REASONING_EFFORT)
       setText('')
     } catch {
@@ -77,13 +74,7 @@ export function CoachComposer({
         </div>
       )}
 
-      <div className="mb-2 flex items-center gap-3 text-xs text-[var(--color-fg-faint)]">
-        <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold text-[#bf91ff] bg-[#302440]">
-          <Sparkles size={14} />
-          {COACH_REASONING_EFFORT_LABELS[COACH_REQUEST_REASONING_EFFORT]}
-        </span>
-        {COACH_MODEL}
-      </div>
+      <div className="mb-2 px-1 text-xs text-[var(--color-fg-faint)]">{COACH_MODEL}</div>
       <div className="coach-input">
         <textarea
           ref={textareaRef}

@@ -433,13 +433,13 @@ The Coach page uses a separate long-running bridge built on the stable Codex
 App Server stdio protocol. It also uses the existing ChatGPT login rather than
 an OpenAI API key.
 
-- New Coach messages and retries use `gpt-6.3-astra` at `xhigh` reasoning
-  effort. The bridge checks the model's support for `xhigh` during setup
+- New Coach messages and retries use `gpt-6.3-astra` at `high` reasoning
+  effort. The bridge checks the model's support for `high` during setup
   and selects the model on both fresh and resumed threads. Jobs queued by
   earlier clients retain their explicit effort. Historical messages keep
   their original model and effort.
-- The composer shows the model and effort instead of offering a choice, because
-  there is only one effort new messages are composed at.
+- The composer shows the model name. Each Coach reply retains its original
+  reasoning level in the transcript.
 - One persistent Codex thread is stored per cloud conversation and resumed
   across bridge/App Server restarts.
 - D1 remains the canonical transcript. If a saved Codex thread cannot resume,
@@ -502,7 +502,7 @@ The cloud worker contract is:
 - `POST /api/chat/automation/jobs/:id/fail`
 
 All five requests authenticate with `X-Cloud-Automation-Secret`. Claimed jobs
-must use `medium`, `high`, or `xhigh`. A missing value defaults to `xhigh`. The
+must use `medium`, `high`, or `xhigh`. A missing value defaults to `high`. The
 D1 CHECK constraints were widened by `migrations/0009_codex_chat_high_effort.sql`,
 which rebuilds the three linked chat tables — preserving every row, index,
 foreign key, and the `codex_chat_messages` AUTOINCREMENT high-water mark — and

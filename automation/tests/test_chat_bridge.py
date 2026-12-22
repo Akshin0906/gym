@@ -223,11 +223,11 @@ class ClaimValidationTests(unittest.TestCase):
         claim = bridge.validate_claim(claim_envelope(None))
         self.assertIsNotNone(claim)
         assert claim is not None
-        self.assertEqual(claim.effort, "xhigh")
-        self.assertEqual(bridge.DEFAULT_EFFORT, "xhigh")
+        self.assertEqual(claim.effort, "high")
+        self.assertEqual(bridge.DEFAULT_EFFORT, "high")
 
     def test_legacy_queued_efforts_still_run_unchanged(self) -> None:
-        self.assertEqual(bridge.LEGACY_DEFAULT_EFFORTS, {"medium", "high"})
+        self.assertEqual(bridge.LEGACY_DEFAULT_EFFORTS, {"medium", "xhigh"})
         for legacy in sorted(bridge.LEGACY_DEFAULT_EFFORTS):
             with self.subTest(effort=legacy):
                 claim = bridge.validate_claim(claim_envelope(legacy))
@@ -294,7 +294,7 @@ class ThreadConfigurationTests(unittest.TestCase):
             self.assertIn(("--disable", "view_image"), list(zip(command, command[1:])))
             self.assertNotIn("tools.view_image=false", command)
 
-    def test_doctor_requires_xhigh_on_the_selected_model(self) -> None:
+    def test_doctor_requires_high_on_the_selected_model(self) -> None:
         with (
             tempfile.TemporaryDirectory() as directory,
             mock.patch.object(bridge, "validate_files", return_value=("prompt", {})),
@@ -311,16 +311,16 @@ class ThreadConfigurationTests(unittest.TestCase):
             app = client.return_value
             app.account.return_value = {"account": {"type": "chatgpt"}}
             selected = {"id": "gpt-6.3-astra", "supportedReasoningEfforts": [
-                {"reasoningEffort": "high"}
+                {"reasoningEffort": "xhigh"}
             ]}
             app.models.return_value = [
                 {"id": "gpt-6-astra", "supportedReasoningEfforts": [
-                    {"reasoningEffort": "xhigh"}
+                    {"reasoningEffort": "high"}
                 ]},
                 selected,
             ]
             self.assertEqual(bridge.doctor(config), bridge.EXIT_CONFIG)
-            selected["supportedReasoningEfforts"].append({"reasoningEffort": "xhigh"})
+            selected["supportedReasoningEfforts"].append({"reasoningEffort": "high"})
             self.assertEqual(bridge.doctor(config), bridge.EXIT_OK)
 
     def test_start_and_resume_send_the_same_configuration(self) -> None:

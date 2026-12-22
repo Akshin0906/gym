@@ -70,7 +70,7 @@ it('shows a saved action’s sync failure and retries its receipt after reopenin
 
 const failedTurn = {
   sequence: 1, id: 'msg_failed', role: 'user', text: 'Help me plan my workout.',
-  createdAt: 1, reasoningEffort: 'high', model: null, jobId: 'failed-job', jobStatus: 'failed',
+  createdAt: 1, reasoningEffort: 'xhigh', model: null, jobId: 'failed-job', jobStatus: 'failed',
 } as const
 
 it('reports a job that leaves the queue without a reply and resends it once', async () => {
@@ -82,7 +82,7 @@ it('reports a job that leaves the queue without a reply and resends it once', as
   const transcript = vi.spyOn(chatApi, 'fetchFullCoachTranscript').mockResolvedValue({
     ...failedPage, messages: [{ ...failedTurn, jobStatus: 'queued' }],
   })
-  const retryTurn = { ...failedTurn, id: 'msg_retry', sequence: 2, jobStatus: 'queued', reasoningEffort: 'xhigh' as const }
+  const retryTurn = { ...failedTurn, id: 'msg_retry', sequence: 2, jobStatus: 'queued', reasoningEffort: 'high' as const }
   const verifyTurn = vi.spyOn(chatApi, 'fetchCoachTranscriptPage').mockResolvedValue(failedPage)
   const post = vi.spyOn(chatApi, 'postCoachMessage').mockImplementation(async () => {
     transcript.mockResolvedValue({
@@ -102,7 +102,7 @@ it('reports a job that leaves the queue without a reply and resends it once', as
   fireEvent.click(retry)
   fireEvent.click(retry)
   await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({
-    text: failedTurn.text, reasoningEffort: 'xhigh', clientMessageId: 'retry-msg_failed',
+    text: failedTurn.text, reasoningEffort: 'high', clientMessageId: 'retry-msg_failed',
   })))
   expect(verifyTurn).toHaveBeenCalledTimes(1)
   expect(post).toHaveBeenCalledTimes(1)

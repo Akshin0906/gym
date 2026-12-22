@@ -5,7 +5,7 @@ export type CoachReasoningEffort = 'medium' | 'high' | 'xhigh'
 
 // The effort newly composed messages are sent at. This is a product default,
 // not a catalog limitation.
-export const COACH_REQUEST_REASONING_EFFORT = 'xhigh' as const
+export const COACH_REQUEST_REASONING_EFFORT = 'high' as const
 
 export type CoachRequestReasoningEffort = typeof COACH_REQUEST_REASONING_EFFORT
 

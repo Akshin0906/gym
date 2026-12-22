@@ -910,12 +910,12 @@ class ModelIdentityTests(unittest.TestCase):
             "messages and jobs must both accept the new effort",
         )
 
-    def test_the_app_sends_xhigh_for_new_messages(self) -> None:
+    def test_the_app_sends_high_for_new_messages(self) -> None:
         source = (
             AUTOMATION.parent / "src" / "lib" / "chatTypes.ts"
         ).read_text(encoding="utf-8")
         self.assertIn(
-            "export const COACH_REQUEST_REASONING_EFFORT = 'xhigh' as const", source
+            "export const COACH_REQUEST_REASONING_EFFORT = 'high' as const", source
         )
         self.assertIn("export const COACH_MODEL = 'gpt-6.3-astra'", source)
 

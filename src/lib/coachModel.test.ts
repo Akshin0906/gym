@@ -13,7 +13,7 @@ import { CoachComposer } from '../components/CoachComposer'
 
 describe('coach model and effort', () => {
   it('composes new messages at the product default', () => {
-    expect(COACH_REQUEST_REASONING_EFFORT).toBe('xhigh')
+    expect(COACH_REQUEST_REASONING_EFFORT).toBe('high')
     expect(COACH_MODEL).toBe('gpt-6.3-astra')
   })
 
@@ -59,7 +59,7 @@ describe('coach model and effort', () => {
     ])
   })
 
-  it('shows the selected model and sends extra high reasoning from the composer', async () => {
+  it('shows the model and sends high effort without a reasoning badge', async () => {
     const onSend = vi.fn().mockResolvedValue(undefined)
     render(
       createElement(CoachComposer, {
@@ -69,11 +69,11 @@ describe('coach model and effort', () => {
         onDraftChange: vi.fn(),
       }),
     )
-    expect(screen.getByText('Extra high reasoning')).toBeTruthy()
+    expect(screen.queryByText(/reasoning/i)).toBeNull()
     expect(screen.getByText('gpt-6.3-astra')).toBeTruthy()
     const input = screen.getByRole('textbox', { name: 'Message Coach' })
     fireEvent.change(input, { target: { value: 'Plan a workout' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith('Plan a workout', 'xhigh'))
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('Plan a workout', 'high'))
   })
 })

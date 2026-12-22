@@ -41,7 +41,7 @@ MODEL = "gpt-6.3-astra"
 # The queue contract includes earlier clients' explicit efforts. Always
 # run those as requested so completions match their persisted job.
 ALLOWED_EFFORTS = {"medium", "high", "xhigh"}
-DEFAULT_EFFORT = "xhigh"
+DEFAULT_EFFORT = "high"
 LEGACY_DEFAULT_EFFORTS = ALLOWED_EFFORTS - {DEFAULT_EFFORT}
 MUSCLE_GROUPS = {
     "chest",
