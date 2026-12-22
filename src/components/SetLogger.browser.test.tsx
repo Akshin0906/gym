@@ -245,8 +245,43 @@ describe('SetLogger (browser)', () => {
     })
   })
 
+  it('can delete a set from the editor and undo it without losing its data', async () => {
+    const exerciseId = await seed('total')
+    await logSet({
+      sessionId: SESSION_ID,
+      exerciseId,
+      weightLbs: 50,
+      reps: 10,
+      rpe: 8,
+    })
+    const sets = await currentSets(exerciseId)
+    const onChange = vi.fn()
+    const row = (existingSets: LoggedSet[]) => (
+      <SetLogger
+        sessionId={SESSION_ID}
+        exerciseId={exerciseId}
+        existingSets={existingSets}
+        previousSets={[]}
+        snapshot={{ loadConvention: 'total' }}
+        defaultRestSeconds={75}
+        onChange={onChange}
+      />
+    )
+    const { rerender } = render(row(sets))
+    await userEvent.click(screen.getByRole('button', { name: 'Edit set' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete set' }))
+    await screen.findByText('Set deleted')
+    const after = await currentSets(exerciseId)
+    expect(after).toEqual([])
+    rerender(row(after))
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2))
+    expect(await currentSets(exerciseId)).toEqual(sets)
+  })
+
   it('logs a regular set with optional RPE and no warm-up control', async () => {
     const exerciseId = await seed()
+    const onStartRest = vi.fn()
 
     render(
       <SetLogger
@@ -255,6 +290,7 @@ describe('SetLogger (browser)', () => {
         existingSets={[]}
         previousSets={[]}
         defaultRestSeconds={75}
+        onStartRest={onStartRest}
         onChange={vi.fn()}
       />,
     )
@@ -272,6 +308,9 @@ describe('SetLogger (browser)', () => {
       expect(sets[0]).toMatchObject({ weightLbs: 20, reps: 12, rpe: null })
       expect(sets[0].setKind ?? 'working').toBe('working')
     })
+    expect(onStartRest).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Start 75s rest' }))
+    expect(onStartRest).toHaveBeenCalledWith(75, 1)
   })
 
   it('labels the load field for the session’s measurement', async () => {
@@ -408,6 +447,47 @@ describe('SetLogger (browser)', () => {
     expect(screen.getByText(/shown for reference only/i)).toBeTruthy()
     // The hint itself is labelled with its units.
     expect(screen.getByText(/lb assist/i)).toBeTruthy()
+  })
+
+  it('aligns comparable sets by row and keeps additional prior sets visible', async () => {
+    const exerciseId = await seed('total')
+    const existing: LoggedSet = {
+      id: 'now',
+      workoutSessionId: SESSION_ID,
+      exerciseId,
+      setNumber: 1,
+      weightLbs: 100,
+      reps: 6,
+      rpe: 9,
+      loggedAt: 1000,
+      loadConvention: 'total',
+    }
+    const previous = [8, 7, 6].map((reps, index) => ({
+      ...existing,
+      id: `previous-${index}`,
+      workoutSessionId: 'prior',
+      setNumber: index + 1,
+      weightLbs: 95,
+      reps,
+    }))
+    render(
+      <SetLogger
+        sessionId={SESSION_ID}
+        exerciseId={exerciseId}
+        existingSets={[existing]}
+        previousSets={previous}
+        defaultRestSeconds={75}
+        snapshot={{ loadConvention: 'total' }}
+        onChange={vi.fn()}
+      />,
+    )
+    const logged = within(screen.getByRole('listitem'))
+    expect(logged.getByText('95 lb × 8 @9')).toBeTruthy()
+    expect(screen.getByText('95 lb × 7 @9').closest('form')).toBeTruthy()
+    expect(screen.getByText('More from last session')).toBeTruthy()
+    expect(screen.getByText('95 lb × 6 @9')).toBeTruthy()
+    await userEvent.click(logged.getByRole('button', { name: 'Edit set' }))
+    expect(screen.getByText('95 lb × 8 @9')).toBeTruthy()
   })
 
   it('still prefills from a comparable prior session', async () => {

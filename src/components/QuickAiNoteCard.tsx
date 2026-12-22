@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Brain, NotebookPen, Save, X } from 'lucide-react'
+import { Brain, ChevronRight, NotebookPen, Save, X } from 'lucide-react'
 import { addAiNote, ensureAiMemorySettings } from '../db/repositories/aiMemory'
 import { ErrorAlert, Toast, type ToastNotice } from './Feedback'
 
@@ -56,10 +56,15 @@ export function QuickAiNoteCard() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="flex w-full min-h-12 items-center gap-3 rounded-xl px-1.5 text-left font-medium hover:bg-[var(--color-surface-2)]"
+          aria-label="Add AI note"
+          className="today-row"
         >
-          <NotebookPen size={18} aria-hidden className="shrink-0 text-[var(--color-fg-dim)]" />
-          Add AI note
+          <span className="today-icon today-note"><NotebookPen size={21} aria-hidden /></span>
+          <span className="today-row-copy">
+            Add AI note
+            <small>Save context for future workouts</small>
+          </span>
+          <ChevronRight size={18} aria-hidden />
         </button>
       ) : (
         <section className="card p-3 space-y-2">

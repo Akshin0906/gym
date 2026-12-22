@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Archive, CheckCircle2, Copy, Plus, Zap } from 'lucide-react'
+import { Archive, CheckCircle2, ChevronRight, ClipboardList, Copy, Plus, Zap } from 'lucide-react'
 import { ErrorAlert } from '../components/Feedback'
 import { Header, SettingsLink } from '../components/Header'
 import {
@@ -12,6 +12,7 @@ import {
 } from '../db/repositories/programs'
 import type { Program } from '../db/types'
 import { useUnsavedChangesWarning } from '../lib/useUnsavedChangesWarning'
+import '../planning.css'
 
 export function ProgramsScreen() {
   const navigate = useNavigate()
@@ -94,21 +95,21 @@ export function ProgramsScreen() {
       <Header
         title="Programs"
         right={
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setAdding(true)}
-              className="btn-primary text-sm px-3 py-1.5"
+              className="header-button"
               aria-label="New program"
             >
-              <Plus size={16} strokeWidth={2.5} />
+              <Plus size={24} />
             </button>
             <SettingsLink />
           </div>
         }
       />
 
-      <div className="px-4 py-4 space-y-6 max-w-2xl mx-auto">
+      <div className="px-4 pt-1 pb-8 space-y-6 max-w-md mx-auto">
         {pageError && <ErrorAlert message={pageError} />}
         {adding && (
           <form
@@ -117,7 +118,7 @@ export function ProgramsScreen() {
               e.preventDefault()
               void handleCreate()
             }}
-            className="card p-3 space-y-2"
+            className="card p-4 space-y-3"
           >
             <input
               id="new-program-name"
@@ -201,7 +202,7 @@ export function ProgramsScreen() {
           </Section>
         )}
         {programs.length === 0 && !adding && (
-          <p className="text-center text-neutral-500 py-6">
+          <p className="card text-center text-[var(--color-fg-dim)] p-6">
             No programs yet. Tap + to create one.
           </p>
         )}
@@ -219,10 +220,8 @@ function Section({
 }) {
   return (
     <section>
-      <h2 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] mb-2 px-1">
-        {title}
-      </h2>
-      <ul className="space-y-2">{children}</ul>
+      <h2 className="planning-title">{title}</h2>
+      <ul className="space-y-3">{children}</ul>
     </section>
   )
 }
@@ -261,53 +260,45 @@ function ProgramRow({
     <li className="card overflow-hidden">
       <Link
         to={`/programs/${program.id}`}
-        className="block px-3 py-3 hover:bg-[var(--color-surface-2)]"
+        className="planning-row program-link"
       >
-        <div className="flex items-center gap-2">
-          {program.isActive ? (
-            <Zap
-              size={14}
-              className="text-[var(--color-accent)] shrink-0"
-              fill="currentColor"
-            />
-          ) : program.archivedAt !== null ? (
-            <Archive
-              size={14}
-              className="text-[var(--color-fg-faint)] shrink-0"
-            />
-          ) : null}
-          <span className="font-semibold truncate flex-1">{program.name}</span>
-          {program.isActive && (
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--color-accent)] shrink-0">
-              Active
-            </span>
-          )}
-        </div>
+        <span
+          className="program-icon"
+          data-status={program.isActive ? 'active' : program.archivedAt === null ? 'available' : 'archived'}
+        >
+          <ClipboardList size={23} aria-hidden />
+        </span>
+        <span className="flex-1 min-w-0">{program.name}</span>
+        {program.isActive && (
+          <>
+            <Zap size={16} className="text-[var(--color-accent)]" fill="currentColor" aria-hidden />
+            <span className="sr-only">Active</span>
+          </>
+        )}
+        <ChevronRight size={18} aria-hidden />
       </Link>
-      <div className="px-3 py-2 border-t border-[var(--color-border)] flex gap-2 text-xs">
+      <div className="program-actions">
         {!program.isActive && (
           <button
             type="button"
             onClick={() => void makeActive()}
-            className="btn-ghost text-xs px-2 py-1 text-[var(--color-accent)]"
+            className="text-[var(--color-accent)]"
           >
-            <CheckCircle2 size={14} /> Make active
+            <CheckCircle2 size={16} aria-hidden /> Make active
           </button>
         )}
         <button
           type="button"
           onClick={() => void clone()}
-          className="btn-ghost text-xs px-2 py-1"
         >
-          <Copy size={14} /> Clone
+          <Copy size={15} aria-hidden /> Clone
         </button>
         {program.archivedAt === null && !program.isActive && (
           <button
             type="button"
             onClick={() => void archive()}
-            className="btn-ghost text-xs px-2 py-1 ml-auto"
           >
-            <Archive size={14} /> Archive
+            <Archive size={15} aria-hidden /> Archive
           </button>
         )}
       </div>

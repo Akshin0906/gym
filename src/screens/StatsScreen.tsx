@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { CalendarDays, Dumbbell, Layers3, type LucideIcon } from 'lucide-react'
 import { LiftProgressCard } from '../components/LiftProgressCard'
 import { Header, SettingsLink } from '../components/Header'
 import { CountUp } from '../components/CountUp'
@@ -19,6 +20,7 @@ import {
 import { countWorkingSets } from '../lib/measurement'
 import { MUSCLE_COLORS, MUSCLE_LABEL, MUSCLE_ORDER } from '../lib/muscles'
 import { format, isWithinInterval, subDays } from 'date-fns'
+import '../stats-coach.css'
 
 const RECENT_WEEKS = 4
 
@@ -93,10 +95,14 @@ export function StatsScreen() {
     return { tonnage, sessions7d, workingSets7d, warmupSets7d }
   }, [volumeSets])
 
+  const header = (
+    <Header title="Stats" subtitle={format(new Date(), 'EEEE, MMMM d')} right={<SettingsLink />} />
+  )
+
   if (loadError) {
     return (
       <>
-        <Header title="Stats" right={<SettingsLink />} />
+        {header}
         <LoadFailure
           message={`Could not load your training data: ${loadError}`}
           onRetry={() => {
@@ -111,8 +117,8 @@ export function StatsScreen() {
   if (loading) {
     return (
       <>
-        <Header title="Stats" right={<SettingsLink />} />
-        <div className="px-4 py-4 grid grid-cols-3 gap-2">
+        {header}
+        <div className="max-w-md mx-auto px-4 py-4 stats-summary [&>:last-child]:col-span-2">
           <StatsCardSkeleton />
           <StatsCardSkeleton />
           <StatsCardSkeleton />
@@ -123,21 +129,34 @@ export function StatsScreen() {
 
   return (
     <>
-      <Header title="Stats" right={<SettingsLink />} />
-      <div className="mx-auto max-w-lg px-4 py-4">
-        <section className="border-b border-border pb-4 mb-1">
-          <h2 className="text-[11px] font-bold uppercase tracking-widest text-fg-dim">
+      {header}
+      <div className="stats-page px-4 pb-5 mx-auto max-w-md">
+        <section>
+          <h2 className="stats-heading">
             Last 7 days
           </h2>
-          <div className="grid grid-cols-[0.8fr_1fr_1.2fr] gap-2 mt-2">
-            <SummaryCard label="Sessions" value={summary.sessions7d} />
-            <SummaryCard label="Working sets" value={summary.workingSets7d} />
-            <SummaryCard label="Volume" value={summary.tonnage.tonnage} suffix=" lb·reps"
-              format={fmtVolume} />
+          <div className="stats-summary">
+            <SummaryCard
+              icon={CalendarDays}
+              label="Sessions"
+              value={summary.sessions7d}
+            />
+            <SummaryCard
+              icon={Layers3}
+              label="Working sets"
+              value={summary.workingSets7d}
+            />
+            <SummaryCard
+              icon={Dumbbell}
+              label="Volume"
+              value={summary.tonnage.tonnage}
+              suffix=" lb·reps"
+              format={fmtVolume}
+            />
           </div>
           {(summary.warmupSets7d > 0 || summary.tonnage.excludedSets > 0 || summary.tonnage.assumedUnitSets > 0) && (
-            <details className="text-xs text-fg-dim">
-              <summary className="cursor-pointer py-3">
+            <details className="stats-note">
+              <summary className="cursor-pointer min-h-11 py-3">
                 {summary.tonnage.excludedSets > 0
                   ? 'Some sets excluded from volume'
                   : summary.tonnage.assumedUnitSets > 0 ? 'Some weights use assumed units' : 'About warm-up sets'}
@@ -157,8 +176,8 @@ export function StatsScreen() {
 
         <LiftProgressCard sets={allSets} exercises={exMap} />
 
-        <section className="mt-7 space-y-2">
-          <h2 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] px-1">
+        <section className="space-y-2">
+          <h2 className="stats-heading">
             Weekly working sets per muscle
           </h2>
           <div className="card overflow-x-auto">
@@ -235,7 +254,7 @@ export function StatsScreen() {
               </table>
             )}
           </div>
-          <details className="text-xs text-fg-dim px-1">
+          <details className="stats-note">
             <summary className="min-h-11 py-3 cursor-pointer">Direct and secondary sets</summary>
             <p className="leading-relaxed">
               Working sets only — warm-ups are preparation, not training credit.
@@ -253,23 +272,28 @@ export function StatsScreen() {
 }
 
 function SummaryCard({
+  icon: Icon,
   label,
   value,
   suffix,
   format,
 }: {
+  icon: LucideIcon
   label: string
   value: number
   suffix?: string
   format?: (n: number) => string
 }) {
   return (
-    <div className="min-w-0">
-      <div className="nums text-[clamp(1.125rem,6vw,1.5rem)] font-semibold tracking-tight wrap-anywhere">
-        <CountUp value={value} format={format} />
+    <div className={suffix ? 'card stats-volume' : 'card stats-total'}>
+      <div className="stats-label">
+        <span className="stats-icon"><Icon size={17} /></span>
+        {label}
       </div>
-      <span className="text-xs text-fg-dim">{label}</span>
-      {suffix && <span className="text-[11px] text-fg-faint whitespace-nowrap">{suffix}</span>}
+      <strong className="nums">
+        <CountUp value={value} format={format} />
+        {suffix && <small>{suffix}</small>}
+      </strong>
     </div>
   )
 }

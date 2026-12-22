@@ -21,16 +21,13 @@ export function CoachStatus({
   const workLabel = online ? (processing ? 'Thinking' : 'Queued') : 'Waiting for Mac'
 
   return (
-    <div
-      className="shrink-0 px-3 py-2 flex items-center gap-2 overflow-x-auto"
-      style={{ borderBottom: '1px solid var(--color-border)' }}
-    >
-      <span className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-[var(--color-surface)] border border-[var(--color-border)]">
+    <div className="coach-context w-full max-w-md mx-auto shrink-0 px-4 py-1 flex items-center gap-2 overflow-x-auto">
+      <span>
         {active ? (
           <>
-            <Dumbbell size={12} className="text-[var(--color-accent)]" />
+            <Dumbbell size={16} />
             <span className="max-w-32 truncate">{active.name}</span>
-            <span className="nums text-[var(--color-fg-faint)]">· {setCount} sets</span>
+            <span className="nums text-[var(--color-fg-faint)]">· {setCount} {setCount === 1 ? 'set' : 'sets'}</span>
           </>
         ) : (
           <>
@@ -39,19 +36,12 @@ export function CoachStatus({
           </>
         )}
       </span>
-      <span
-        className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
-        style={{
-          color: online ? 'oklch(0.82 0.13 145)' : 'var(--color-fg-faint)',
-          background: online ? 'oklch(0.25 0.06 145 / 0.45)' : 'var(--color-surface)',
-          border: '1px solid var(--color-border)',
-        }}
-      >
-        {remote ? (online ? <Wifi size={12} /> : <WifiOff size={12} />) : <CircleAlert size={12} />}
+      <span className={online ? 'coach-online' : undefined}>
+        {remote ? (online ? <Wifi size={15} /> : <WifiOff size={15} />) : <CircleAlert size={15} />}
         {remote ? (online ? 'Coach online' : 'Coach offline') : loading ? 'Checking Coach…' : 'Coach status unavailable'}
       </span>
       {working && (
-        <span className="shrink-0 inline-flex items-center gap-1.5 text-[11px] text-[var(--color-fg-dim)]">
+        <span className="coach-working">
           {online ? (
             <LoaderCircle size={12} className="animate-spin" />
           ) : (

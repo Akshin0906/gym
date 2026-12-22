@@ -12,6 +12,7 @@ import {
 import { Header } from '../components/Header'
 import { ErrorAlert } from '../components/Feedback'
 import { ExercisePickerSheet } from '../components/ExercisePickerSheet'
+import { ExerciseArt, Muscle, sessionMuscle } from '../components/TrainingArt'
 import { getExercisesByIds } from '../db/repositories/exercises'
 import {
   addSessionTemplate,
@@ -35,6 +36,7 @@ import type {
   TemplateExercise,
 } from '../db/types'
 import { useUnsavedChangesWarning } from '../lib/useUnsavedChangesWarning'
+import '../planning.css'
 
 export function ProgramEditorScreen() {
   const { id } = useParams<{ id: string }>()
@@ -187,16 +189,15 @@ export function ProgramEditorScreen() {
               setNewSessionError(null)
               setAddingSession(true)
             }}
-            className="btn-primary text-sm px-3 py-1.5"
+            className="header-button"
             aria-label="Add session"
           >
-            <Plus size={16} strokeWidth={2.5} />
-            <span className="hidden sm:inline">Session</span>
+            <Plus size={24} />
           </button>
         }
       />
 
-      <div className="px-4 py-4 space-y-6 max-w-md mx-auto">
+      <div className="px-4 pt-1 pb-8 space-y-5 max-w-md mx-auto">
         {pageError && <ErrorAlert message={pageError} />}
         <NameField
           value={program.name}
@@ -204,10 +205,8 @@ export function ProgramEditorScreen() {
           onDraftChange={reportDraftState}
         />
 
-        <section className="space-y-3">
-          <h2 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] px-1">
-            Sessions
-          </h2>
+        <section className="space-y-4">
+          <h2 className="planning-title">Sessions</h2>
 
           {addingSession && (
             <form
@@ -216,7 +215,7 @@ export function ProgramEditorScreen() {
                 e.preventDefault()
                 void handleAddSession()
               }}
-              className="card p-3 space-y-2"
+              className="card p-4 space-y-3"
             >
               <input
                 autoFocus
@@ -269,7 +268,7 @@ export function ProgramEditorScreen() {
           )}
 
           {sessions.length === 0 && !addingSession && (
-            <p className="text-sm text-[var(--color-fg-faint)] py-4 text-center">
+            <p className="card text-[var(--color-fg-dim)] p-6 text-center">
               No sessions yet. Tap + to add one.
             </p>
           )}
@@ -333,13 +332,10 @@ function NameField({
         type="button"
         onClick={() => setEditing(true)}
         aria-label={`Rename program ${value}`}
-        className="w-full flex items-center gap-2 text-left group"
+        className="program-name"
       >
-        <span className="text-2xl font-bold truncate flex-1">{value}</span>
-        <Pencil
-          size={16}
-          className="shrink-0 text-[var(--color-fg-faint)] group-hover:text-[var(--color-fg-dim)]"
-        />
+        <span>{value}</span>
+        <Pencil size={18} className="text-[var(--color-accent)] shrink-0" aria-hidden />
       </button>
     )
   }
@@ -465,15 +461,15 @@ function SessionBlock({
   }
 
   return (
-    <div className="card overflow-hidden">
-      <div className="flex items-center gap-2 px-3 py-2.5 border-b border-[var(--color-border)]">
+    <div className="card">
+      <div className="session-heading">
         {editingName ? (
           <form
             onSubmit={(e) => {
               e.preventDefault()
               void saveName()
             }}
-            className="flex-1 min-w-0 flex flex-wrap gap-2"
+            className="basis-full min-w-0 flex flex-wrap gap-2"
             noValidate
           >
             <input
@@ -495,7 +491,7 @@ function SessionBlock({
               className="btn-primary text-xs px-2.5"
               aria-label="Save name"
             >
-              <Check size={14} />
+              <Check size={18} />
             </button>
             <button
               type="button"
@@ -513,7 +509,7 @@ function SessionBlock({
               className="btn-ghost min-w-11 justify-center px-2"
               aria-label="Cancel session name edit"
             >
-              <X size={14} />
+              <X size={18} />
             </button>
             {nameError && (
               <p
@@ -534,9 +530,11 @@ function SessionBlock({
               setEditingName(true)
             }}
             aria-label={`Rename session ${session.name}`}
-            className="flex-1 text-left font-semibold truncate"
+            className="session-rename"
           >
-            {session.name}
+            <Muscle type={sessionMuscle(session.name)} size={44} />
+            <span>{session.name}</span>
+            <Pencil size={14} aria-hidden />
           </button>
         )}
         <ReorderButtons
@@ -563,15 +561,15 @@ function SessionBlock({
           type="button"
           onClick={() => void remove()}
           aria-label="Delete session"
-          className="min-h-11 min-w-11 grid place-items-center text-red-400 hover:text-red-300"
+          className="editor-remove"
         >
-          <Trash2 size={14} />
+          <Trash2 size={17} />
         </button>
       </div>
 
-      <ul className="divide-y divide-[var(--color-border)]">
+      <ul className="planning-group">
         {tes.length === 0 ? (
-          <li className="px-3 py-3 text-xs text-[var(--color-fg-faint)]">
+          <li className="px-4 py-4 text-sm text-[var(--color-fg-faint)] text-center">
             No exercises yet.
           </li>
         ) : (
@@ -590,13 +588,13 @@ function SessionBlock({
         )}
       </ul>
 
-      <div className="px-3 py-2 border-t border-[var(--color-border)]">
+      <div className="px-3 pb-3">
         <button
           type="button"
           onClick={onAddExercise}
-          className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg border border-dashed border-[var(--color-border)] text-xs text-[var(--color-fg-dim)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] transition-colors"
+          className="btn-secondary w-full rounded-full text-[var(--color-accent)] text-[15px]"
         >
-          <Plus size={14} /> Add exercise
+          <Plus size={18} /> Add exercise
         </button>
       </div>
     </div>
@@ -615,24 +613,22 @@ function ReorderButtons({
   disableDown: boolean
 }) {
   return (
-    <div className="flex leading-none" role="group" aria-label="Reorder">
+    <div className="editor-reorder" role="group" aria-label="Reorder">
       <button
         type="button"
         onClick={onUp}
         disabled={disableUp}
-        className="min-h-11 min-w-11 grid place-items-center text-[var(--color-fg-faint)] hover:text-[var(--color-fg-dim)] disabled:opacity-30 disabled:hover:text-[var(--color-fg-faint)]"
         aria-label="Move up"
       >
-        <ChevronUp size={16} />
+        <ChevronUp size={18} />
       </button>
       <button
         type="button"
         onClick={onDown}
         disabled={disableDown}
-        className="min-h-11 min-w-11 grid place-items-center text-[var(--color-fg-faint)] hover:text-[var(--color-fg-dim)] disabled:opacity-30 disabled:hover:text-[var(--color-fg-faint)]"
         aria-label="Move down"
       >
-        <ChevronDown size={16} />
+        <ChevronDown size={18} />
       </button>
     </div>
   )
@@ -699,56 +695,60 @@ function TemplateExerciseRow({
   }
 
   return (
-    <li className="px-3 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-end gap-2">
-      <div className="basis-full sm:basis-0 sm:flex-1 min-w-0">
-        <div className="font-medium truncate text-sm">
-          {exercise?.name ?? '(missing)'}
-        </div>
-        <div className="flex items-center gap-2 mt-1.5">
-          <input
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={MAX_TARGET_SETS}
-            value={sets}
-            onChange={(e) => {
-              setSets(e.target.value)
-              setDirty(true)
-              setError(null)
-            }}
-            className="field-inset w-14 px-1 py-1"
-            aria-label="Target sets"
-          />
-          <span className="text-xs text-[var(--color-fg-faint)]">sets ×</span>
-          <input
-            type="text"
-            value={reps}
-            onChange={(e) => {
-              setReps(e.target.value)
-              setDirty(true)
-              setError(null)
-            }}
-            placeholder="8-12"
-            className="field-inset w-20 px-1 py-1"
-            aria-label="Target rep range"
-          />
-          {dirty && (
-            <button
-              type="button"
-              onClick={() => void save()}
-              className="btn-primary min-h-11 min-w-11 text-xs px-2 py-1"
-              aria-label="Save targets"
-            >
-              <Check size={12} strokeWidth={2.5} />
-            </button>
-          )}
-        </div>
-        {error && (
-          <p role="alert" className="mt-1.5 text-xs text-red-300">
-            {error}
-          </p>
+    <li className="program-exercise">
+      <div className="program-exercise-name">
+        <ExerciseArt
+          name={exercise?.name ?? '(missing)'}
+          muscle={exercise?.primaryMuscle}
+          size={40}
+        />
+        {exercise?.name ?? '(missing)'}
+      </div>
+      <div className="exercise-targets">
+        <input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={MAX_TARGET_SETS}
+          value={sets}
+          onChange={(e) => {
+            setSets(e.target.value)
+            setDirty(true)
+            setError(null)
+          }}
+          className="field-inset w-14"
+          aria-label="Target sets"
+        />
+        <span>sets ×</span>
+        <input
+          type="text"
+          value={reps}
+          onChange={(e) => {
+            setReps(e.target.value)
+            setDirty(true)
+            setError(null)
+          }}
+          placeholder="8-12"
+          className="field-inset min-w-0 flex-1"
+          aria-label="Target rep range"
+        />
+        <span>reps</span>
+        {dirty && (
+          <button
+            type="button"
+            onClick={() => void save()}
+            className="btn-primary w-11 px-0"
+            aria-label="Save targets"
+          >
+            <Check size={18} strokeWidth={2.5} />
+          </button>
         )}
       </div>
+      {error && (
+        <p role="alert" className="col-span-full text-sm text-red-300">
+          {error}
+        </p>
+      )}
       <ReorderButtons
         onUp={async () => {
           try {
@@ -773,9 +773,9 @@ function TemplateExerciseRow({
         type="button"
         onClick={() => void remove()}
         aria-label="Remove exercise"
-        className="min-h-11 min-w-11 grid place-items-center text-red-400 hover:text-red-300"
+        className="editor-remove"
       >
-        <X size={14} />
+        <X size={18} />
       </button>
     </li>
   )

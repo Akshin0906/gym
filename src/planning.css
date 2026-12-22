@@ -1,0 +1,317 @@
+/* Shared list and section styles for the workout planning screens. */
+.planning-title {
+  margin: 0 13px 10px;
+  font-weight: 550;
+  font-size: 1rem;
+  line-height: 1.25;
+  letter-spacing: -.02em;
+  color: var(--color-fg-faint);
+}
+.planning-group { overflow: hidden }
+.planning-group > li { position: relative }
+.planning-group > li + li::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 68px;
+  height: 1px;
+  background: var(--color-border);
+  pointer-events: none;
+}
+.planning-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  min-height: 66px;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.22;
+  letter-spacing: -.019em;
+  overflow-wrap: anywhere;
+}
+.planning-row svg, .planning-row img { flex: none }
+.planning-row > .lucide-chevron-right { color: var(--color-fg-faint) }
+a.planning-row:hover, a.planning-row:active { background: var(--color-surface-2) }
+a.planning-row:focus-visible, .planning-group button:focus-visible {
+  outline-offset: -3px;
+}
+.planning-note {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--color-fg-faint);
+  font-weight: 450;
+  letter-spacing: -.01em;
+  margin-top: 4px;
+}
+
+.library-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-radius: 999px;
+  min-height: 44px;
+  padding: 0 15px;
+  background: var(--color-surface-2);
+}
+.library-search input { min-width: 0; flex: 1; outline: none }
+.library-search input::placeholder { color: var(--color-fg-faint) }
+.library-search:focus-within { outline: 2px solid var(--color-accent) }
+.library-filters {
+  display: flex;
+  gap: 7px;
+  margin: 14px -1rem -5px;
+  padding: 0 1rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.library-filters button {
+  min-height: 44px;
+  flex: none;
+  border-radius: 99px;
+  outline-offset: -2px;
+}
+.library-filters span {
+  display: block;
+  border-radius: 99px;
+  background: var(--color-surface-2);
+  color: var(--color-accent);
+  font-size: 14.5px;
+  font-weight: 560;
+  line-height: 1.25;
+  padding: 8px 14px;
+}
+.library-filters button[aria-pressed=true] span, .history-days button[aria-pressed=true] span {
+  color: white;
+  background: var(--color-action);
+}
+
+.program-link { padding: 17px; font-size: 17px }
+.program-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.program-icon[data-status=archived] { color: var(--color-fg-dim); background: var(--color-surface-2) }
+.program-icon[data-status=available] { color: #52db84; background: #183c2a }
+li:nth-child(even) .program-icon[data-status=available] { color: #ffc352; background: #49361d }
+.program-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-fg-dim);
+  padding: 0 10px;
+  font-size: 13.5px;
+  font-weight: 530;
+}
+.program-actions button {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 12px;
+  outline-offset: -3px;
+}
+.program-actions button:hover { background: var(--color-surface-2) }
+
+.preview-exercises > li + li::before { left: 94px }
+.preview-exercises .planning-row { min-height: 75px; padding: 14px 13px }
+.preview-start {
+  position: sticky;
+  bottom: calc(var(--tab-bar-height) + var(--timer-offset, 0px));
+  padding-block: 24px 12px;
+  background: linear-gradient(to top, var(--color-bg) 70%, transparent);
+}
+.preview-start .btn-primary { min-height: 49px }
+
+.history-switch {
+  display: flex;
+  border-radius: 99px;
+  padding: 4px;
+  margin: 3px 0 20px;
+  background: var(--color-surface);
+}
+.history-switch button {
+  flex: 1;
+  border-radius: 99px;
+  min-height: 36px;
+  font-weight: 500;
+  font-size: 14px;
+}
+.history-switch button[aria-pressed=true] { font-weight: 620; background: #45454a }
+.history-calendar { padding: 10px 14px 18px }
+.history-month {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.history-month button {
+  display: grid;
+  place-items: center;
+  height: 44px;
+  width: 44px;
+  border-radius: 50%;
+  color: var(--color-accent);
+}
+.history-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 7px;
+}
+.history-days button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 44px;
+  border-radius: 15px;
+}
+.history-days span {
+  display: grid;
+  place-items: center;
+  width: min(100%, 35px);
+  height: 35px;
+  border-radius: 50%;
+  font-size: 1rem;
+  font-weight: 550;
+}
+.history-days [aria-current=date] { color: var(--color-accent) }
+.history-days button[aria-pressed=false]:hover span { background-color: var(--color-surface-2) }
+.history-days i {
+  width: 5px;
+  height: 5px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+
+@media (max-width: 373px) {
+  .planning-row { font-size: 14.5px; gap: 9px }
+  .program-actions { font-size: 12px; gap: 0; padding: 0 6px }
+  .program-actions button { padding: 0 5px }
+  .history-calendar { padding-inline: 8px }
+}
+
+/* The picker is portalled, so follow the app's keyboard-aware viewport. */
+.exercise-picker-overlay {
+  top: var(--app-viewport-top);
+  height: var(--app-viewport-height);
+  bottom: auto;
+}
+.exercise-picker {
+  background: #131316;
+  border-radius: 30px 30px 0 0;
+  box-shadow: inset 0 1px 0 #ffffff15;
+  max-height: 100%;
+  padding-bottom: var(--app-safe-area-bottom);
+}
+.picker-heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 0 16px;
+}
+.picker-heading h2 {
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -.02em;
+}
+.picker-heading h2:nth-last-child(2) { text-align: center; padding-left: 52px }
+.picker-muscle {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 99px;
+  background: var(--color-surface-2);
+  color: var(--color-accent);
+  font-weight: 550;
+  font-size: 14px;
+}
+.picker-muscle[aria-pressed=true] { background: var(--color-action); color: white }
+
+.program-name, .session-rename, .program-exercise-name {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  line-height: 1.22;
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.program-name {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -.035em;
+}
+.session-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 12px 8px 12px 14px;
+  border-bottom: 1px solid var(--color-border);
+  row-gap: 8px;
+}
+.session-rename {
+  flex: 1;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+.session-rename svg { color: var(--color-accent); flex: none }
+.editor-reorder {
+  display: flex;
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--color-fg-dim);
+}
+.editor-reorder button, .editor-remove {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.editor-reorder button:disabled { opacity: .3 }
+.editor-remove { grid-column: 3; grid-row: 1; color: #ff817c }
+.editor-reorder button:enabled:hover, .editor-remove:hover { background: var(--color-surface-2) }
+.program-exercise {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  row-gap: 10px;
+  padding: 12px 8px 14px 14px;
+}
+.program-exercise-name {
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -.018em;
+}
+.exercise-targets {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 6px 0 50px;
+  color: var(--color-fg-dim);
+  font-size: 13px;
+}
+.exercise-targets input { min-height: 44px; appearance: textfield }
+.exercise-targets input::-webkit-inner-spin-button { appearance: none }
+@media (max-width: 373px) {
+  .exercise-targets { padding-left: 0 }
+  .session-rename { font-size: 16px }
+  .session-rename svg { display: none }
+  .program-exercise-name { font-size: 14px }
+}

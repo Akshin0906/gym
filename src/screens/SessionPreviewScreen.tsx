@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { Play } from 'lucide-react'
 import { Header } from '../components/Header'
+import { ExerciseArt } from '../components/TrainingArt'
 import { db } from '../db/schema'
 import { getExercisesByIds } from '../db/repositories/exercises'
 import {
@@ -21,6 +22,7 @@ import type {
 } from '../db/types'
 import { useActiveWorkout } from '../store/activeWorkout'
 import { useTimer } from '../store/timer'
+import '../planning.css'
 
 interface Data {
   template: SessionTemplate
@@ -142,60 +144,54 @@ export function SessionPreviewScreen() {
         subtitle={data.program?.name ?? undefined}
         back="/"
       />
-      <div className="px-4 py-4 pb-32 space-y-4 max-w-md mx-auto">
-        <h3 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] px-1">
+      <div className="px-4 pt-1 max-w-md mx-auto">
+        <h2 className="planning-title">
           {data.rows.length} {data.rows.length === 1 ? 'exercise' : 'exercises'}
-        </h3>
+        </h2>
         {data.rows.length === 0 ? (
           <div className="card p-6 text-center text-sm text-[var(--color-fg-dim)]">
             No exercises planned for this session yet.
           </div>
         ) : (
-          <ul className="space-y-2">
+          <ol className="card planning-group preview-exercises">
             {data.rows.map(({ te, exercise }) => (
-              <li key={te.id} className="card px-4 py-3 flex items-baseline gap-3">
-                <span className="text-xs text-[var(--color-fg-faint)] nums w-5 text-right tabular-nums">
+              <li key={te.id} className="planning-row">
+                <span className="text-sm text-[var(--color-fg-faint)] nums min-w-3 text-center">
                   {te.order + 1}
                 </span>
+                <ExerciseArt
+                  name={exercise?.name ?? 'Unknown exercise'}
+                  muscle={exercise?.primaryMuscle}
+                  size={45}
+                />
                 <div className="flex-1 min-w-0">
-                  <p className="font-semibold leading-tight truncate">
-                    {exercise?.name ?? 'Unknown exercise'}
-                  </p>
-                  <p className="text-xs text-[var(--color-fg-faint)] nums mt-0.5">
+                  <p>{exercise?.name ?? 'Unknown exercise'}</p>
+                  <p className="planning-note nums">
                     {te.targetSets} {te.targetSets === 1 ? 'set' : 'sets'}
-                    {te.targetRepRange && ` · ${te.targetRepRange}`}
+                    {te.targetRepRange && ` · ${te.targetRepRange.replace(/^(\d+)\s*[-–]\s*(\d+)$/, '$1–$2 reps')}`}
                   </p>
                 </div>
               </li>
             ))}
-          </ul>
+          </ol>
         )}
       </div>
 
-      <div
-        className="fixed inset-x-0 px-4 pt-3 pb-4"
-        style={{
-          bottom: 'var(--tab-bar-height)',
-          background:
-            'linear-gradient(to top, var(--color-bg) 60%, transparent)',
-        }}
-      >
-        <div className="max-w-md mx-auto">
-          {error && (
-            <p className="mb-2 text-sm text-red-400 text-center" role="alert">
-              {error}
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() => void handleStart()}
-            disabled={starting}
-            className="btn-primary w-full justify-center text-base py-3"
-          >
-            <Play size={18} fill="currentColor" />
-            {starting ? 'Starting…' : 'Start workout'}
-          </button>
-        </div>
+      <div className="preview-start max-w-md mx-auto px-4">
+        {error && (
+          <p className="mb-2 text-sm text-red-400 text-center" role="alert">
+            {error}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => void handleStart()}
+          disabled={starting}
+          className="btn-primary w-full"
+        >
+          <Play size={18} fill="currentColor" />
+          {starting ? 'Starting…' : 'Start workout'}
+        </button>
       </div>
     </>
   )

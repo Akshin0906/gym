@@ -5,27 +5,90 @@ import {
   useMemo,
   useRef,
 } from 'react'
-import { NavLink, useLocation } from 'react-router'
-import {
-  BarChart3,
-  CalendarDays,
-  ClipboardList,
-  Dumbbell,
-  Home,
-  type LucideIcon,
-} from 'lucide-react'
+import { Link, useLocation } from 'react-router'
 import { primeAudio } from '../lib/audio'
 import { installAppViewportSizing } from '../lib/visualViewport'
 import { RestTimerBar } from './RestTimerBar'
 
-const TABS: { to: string; label: string; icon: LucideIcon; exact?: boolean }[] = [
-  { to: '/', label: 'Today', icon: Home, exact: true },
-  { to: '/library', label: 'Library', icon: Dumbbell },
-  { to: '/programs', label: 'Programs', icon: ClipboardList },
-  { to: '/history', label: 'History', icon: CalendarDays },
-  { to: '/stats', label: 'Stats', icon: BarChart3 },
+const TABS = [
+  { to: '/', label: 'Today' },
+  { to: '/library', label: 'Library' },
+  { to: '/programs', label: 'Programs' },
+  { to: '/history', label: 'History' },
+  { to: '/stats', label: 'Stats' },
 ]
 
+function Barbell({ size = 26 }) {
+  return (
+    <svg
+      viewBox="0 0 28 24"
+      width={size}
+      height={size}
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <rect x="1" y="7" width="3" height="10" rx="1.3" />
+      <rect x="5" y="4" width="5" height="16" rx="1.8" />
+      <rect x="10" y="10.2" width="8" height="3.6" rx="1" />
+      <rect x="18" y="4" width="5" height="16" rx="1.8" />
+      <rect x="24" y="7" width="3" height="10" rx="1.3" />
+    </svg>
+  )
+}
+function TabIcon({ i }: { i: number }) {
+  if (i === 1) return <Barbell />
+  return (
+    <svg
+      viewBox="0 0 26 24"
+      width="25"
+      height="24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      {i === 0 ? (
+        <>
+          <path d="M4 11L13 3.8L22 11V20.5Q22 22 20.5 22H15.5V15.7Q15.5 14.5 14.3 14.5H11.7Q10.5 14.5 10.5 15.7V22H5.5Q4 22 4 20.5Z" />
+          <path
+            d="M1.5 11L12 2.2Q13 1.3 14 2.2L24.5 11"
+            stroke="currentColor"
+            strokeWidth="2.35"
+            strokeLinecap="round"
+            fill="none"
+          />
+        </>
+      ) : i === 2 ? (
+        <>
+          <rect x="8" y="1" width="10" height="4" rx="2" />
+          <path
+            fillRule="evenodd"
+            d="M6.8 3.3Q7 6.4 10 6.4H16Q19 6.4 19.2 3.3Q23 3.3 23 7V20Q23 23 20 23H6Q3 23 3 20V7Q3 3.3 6.8 3.3ZM7 10V11.8H19V10ZM7 15V16.8H16V15Z"
+          />
+        </>
+      ) : i === 3 ? (
+        <>
+          <rect x="2" y="4" width="22" height="18" rx="4" />
+          <path
+            d="M7 2V5M19 2V5"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeWidth="2.6"
+          />
+          <path
+            d="M2 9H24M7 13H10M12 13H15M17 13H20M7 17H10M12 17H15"
+            stroke="var(--inverse)"
+            strokeWidth="2"
+          />
+        </>
+      ) : (
+        <>
+          <rect x="1" y="12" width="6.5" height="10" rx="1.7" />
+          <rect x="9.7" y="7.5" width="6.5" height="14.5" rx="1.7" />
+          <rect x="18.4" y="2" width="6.5" height="20" rx="1.7" />
+        </>
+      )}
+    </svg>
+  )
+}
 const HIDE_TAB_BAR_PREFIXES = ['/workout', '/coach']
 
 function activeTabIndex(pathname: string): number {
@@ -76,6 +139,10 @@ export function Layout({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => installAppViewportSizing(), [])
 
+  useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0
+  }, [pathname])
+
   useEffect(() => {
     document.title = `${title} · Workout Tracker`
     const frame = window.requestAnimationFrame(() => mainRef.current?.focus())
@@ -102,63 +169,27 @@ export function Layout({ children }: { children: ReactNode }) {
         id="main-content"
         tabIndex={-1}
         aria-label={title}
-        className={`flex-1 min-h-0 ${
-          isCoach
-            ? 'overflow-hidden'
-            : 'overflow-y-auto overscroll-y-contain'
+        className={`flex-1 min-h-0 ${hideTabs ? '' : 'with-tabs'} ${
+          isCoach ? 'overflow-hidden' : 'overflow-y-auto overscroll-y-contain'
         }`}
       >
         {children}
       </main>
-      <RestTimerBar tabBarHidden={hideTabs} coachMode={isCoach} />
+      <RestTimerBar coachMode={isCoach} />
       {!hideTabs && (
-        <nav
-          aria-label="Primary"
-          className="relative flex items-stretch z-40 backdrop-blur shrink-0 w-full max-w-3xl mx-auto"
-          style={{
-            height: 'var(--tab-bar-height)',
-            paddingBottom: 'calc(var(--app-safe-area-bottom) / 2)',
-            background: 'oklch(0.16 0 0 / 0.92)',
-            borderTop: '1px solid var(--color-border)',
-          }}
-        >
-          {idx >= 0 && (
-            <span
-              className="tab-indicator"
-              style={{
-                width: `${100 / TABS.length}%`,
-                transform: `translateX(${idx * 100}%)`,
-              }}
-            />
-          )}
-          {TABS.map((tab) => {
-            const Icon = tab.icon
-            return (
-              <NavLink
+        <nav aria-label="Primary" className="app-dock">
+          <div className="app-tabs">
+            {TABS.map((tab, i) => (
+              <Link
                 key={tab.to}
                 to={tab.to}
-                end={tab.exact}
-                className={({ isActive }) =>
-                  `flex-1 flex flex-col items-center justify-center gap-1 transition-colors ${
-                    isActive
-                      ? 'text-[var(--color-accent)]'
-                      : 'text-[var(--color-fg-faint)] hover:text-[var(--color-fg-dim)]'
-                  }`
-                }
+                aria-current={idx === i ? 'page' : undefined}
               >
-                {({ isActive }) => (
-                  <>
-                    <Icon
-                      size={22}
-                      strokeWidth={isActive ? 2.25 : 1.75}
-                      aria-hidden
-                    />
-                    <span className="text-[11px] font-medium">{tab.label}</span>
-                  </>
-                )}
-              </NavLink>
-            )
-          })}
+                <TabIcon i={i} />
+                <span>{tab.label}</span>
+              </Link>
+            ))}
+          </div>
         </nav>
       )}
     </div>

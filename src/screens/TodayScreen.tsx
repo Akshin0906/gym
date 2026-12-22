@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { ArrowRight, ChevronDown, MessageCircle, Play, Plus, Zap } from 'lucide-react'
+import { format } from 'date-fns'
+import {
+  ChevronDown,
+  ChevronRight,
+  MessageCircle,
+  Play,
+  Plus,
+  Sparkles,
+  Zap,
+} from 'lucide-react'
 import { CloudSyncNotice } from '../components/CloudSyncNotice'
 import { ErrorAlert, LoadFailure } from '../components/Feedback'
-import { Header, SettingsLink } from '../components/Header'
+import { CoachLink, Header, SettingsLink } from '../components/Header'
 import { QuickAiNoteCard } from '../components/QuickAiNoteCard'
 import { RecommendationBanner } from '../components/RecommendationBanner'
+import { Muscle, sessionMuscle } from '../components/TrainingArt'
+import '../today.css'
 import { TodaySkeleton } from '../components/Skeleton'
 import { getExercisesByIds } from '../db/repositories/exercises'
 import {
@@ -32,10 +43,15 @@ import { useTimer } from '../store/timer'
 interface WorkoutPlan {
   template: SessionTemplate
   program: Program
-  rows: (Pick<TemplateExercise, 'id' | 'targetSets' | 'targetRepRange'> & { name: string })[]
+  rows: (Pick<TemplateExercise, 'id' | 'targetSets' | 'targetRepRange'> & {
+    name: string
+  })[]
 }
 
-async function loadPlan(template: SessionTemplate, program: Program): Promise<WorkoutPlan> {
+async function loadPlan(
+  template: SessionTemplate,
+  program: Program,
+): Promise<WorkoutPlan> {
   // The compound template/order index already returns the intended order.
   const exercises = await getTemplateExercises(template.id)
   const names = await getExercisesByIds(exercises.map((row) => row.exerciseId))
@@ -80,7 +96,9 @@ export function TodayScreen() {
           const lastCompleted = await getLastCompletedSessionForProgram(
             program.id,
           )
-          const last = sessions.findIndex((s) => s.id === lastCompleted?.sessionTemplateId)
+          const last = sessions.findIndex(
+            (s) => s.id === lastCompleted?.sessionTemplateId,
+          )
           plan = await loadPlan(sessions[(last + 1) % sessions.length], program)
         }
       }
@@ -145,11 +163,13 @@ export function TodayScreen() {
       renderHeader={(deviceStatus) => (
         <Header
           title="Today"
+          subtitle={format(new Date(), 'EEEE, MMMM d')}
           right={
-            <div className="flex items-center gap-1">
+            <>
               {deviceStatus}
+              <CoachLink />
               <SettingsLink />
-            </div>
+            </>
           }
         />
       )}
@@ -175,48 +195,24 @@ export function TodayScreen() {
   return (
     <>
       {header}
-      <div className="px-3.5 pt-[18px] pb-5 max-w-md mx-auto">
-        {/* The workout is the reason this screen exists, so it sits above the
-            briefing, Coach, and note cards. On a phone those three used to push
-            Resume below the fold. */}
+      <div className="today max-w-md mx-auto">
         {state.resumable ? (
           <section
-            className="relative overflow-hidden rounded-2xl p-5"
-            style={{
-              background:
-                'linear-gradient(135deg, oklch(0.74 0.18 50) 0%, oklch(0.62 0.21 35) 100%)',
-              color: 'oklch(0.18 0.04 50)',
-            }}
+            className="card today-hero"
             aria-labelledby="today-primary-heading"
           >
-            <span
-              aria-hidden
-              className="resume-pulse-bar absolute right-0 top-0 bottom-0 w-1"
-              style={{ background: 'oklch(0.98 0.05 60 / 0.85)' }}
-            />
-            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest opacity-80">
-              <Zap size={14} strokeWidth={2.5} fill="currentColor" />
-              In progress
-            </div>
-            <h2
-              id="today-primary-heading"
-              className="mt-2 text-2xl font-bold leading-tight"
-            >
-              {state.resumable.name}
-            </h2>
-            {state.resumable.programName && (
-              <p className="text-sm opacity-80">
-                {state.resumable.programName}
-              </p>
-            )}
+            <SessionTitle label="In progress" name={state.resumable.name}>
+              {state.resumable.programName && (
+                <p>{state.resumable.programName}</p>
+              )}
+            </SessionTitle>
             <button
               type="button"
               onClick={() => void resume()}
               disabled={busy}
-              className="mt-4 w-full py-3 rounded-xl font-bold text-base flex items-center justify-center gap-2"
-              style={{ background: 'oklch(0.18 0.04 50)', color: 'oklch(0.95 0.05 65)' }}
+              className="btn-primary w-full"
             >
-              <Play size={18} fill="currentColor" /> Resume
+              <Play size={17} fill="currentColor" /> Resume
             </button>
           </section>
         ) : state.plan ? (
@@ -235,60 +231,131 @@ export function TodayScreen() {
           />
         )}
 
-        {error && <div className="mt-3"><ErrorAlert message={error} /></div>}
+        {error && (
+          <div className="mt-3">
+            <ErrorAlert message={error} />
+          </div>
+        )}
 
-        <div className="mt-2.5">
-          {state.sessions.length > 1 && (
-            <details className="group">
-              <summary className="flex min-h-12 items-center gap-3 px-1.5 font-medium cursor-pointer list-none [&::-webkit-details-marker]:hidden">
-                <ChevronDown
-                  size={18}
-                  aria-hidden
-                  className="text-[var(--color-fg-dim)] group-open:rotate-180"
-                />
-                Or pick a session
-              </summary>
-              <ul className="space-y-1.5 mb-2">
-                {state.sessions.map((session) => (
-                  <li key={session.id}>
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/preview/${session.id}`)}
-                      disabled={busy}
-                      className="card-tight w-full flex items-center justify-between gap-2 px-4 py-3 text-left hover:bg-[var(--color-surface-2)]"
-                    >
-                      <span className="font-medium [overflow-wrap:anywhere]">{session.name}</span>
-                      <ArrowRight size={16} aria-hidden className="shrink-0 text-[var(--color-fg-dim)]" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {(state.resumable || state.plan) && (
-            <button
-              type="button"
-              onClick={() => void startWorkout(null)}
-              disabled={busy}
-              className="flex w-full min-h-12 items-center gap-3 rounded-xl px-1.5 text-left font-medium hover:bg-[var(--color-surface-2)]"
-            >
-              <Plus size={18} aria-hidden className="text-[var(--color-fg-dim)]" />
-              Start empty workout
-            </button>
-          )}
-          <RecommendationBanner />
+        {state.sessions.length > 1 && (
+          <details className="today-sessions" open>
+            <summary>
+              Or pick a session <ChevronDown size={17} aria-hidden />
+            </summary>
+            <ul className="card">
+              {state.sessions.map((session) => (
+                <li key={session.id}>
+                  <button
+                    type="button"
+                    className="today-row"
+                    aria-label={session.name}
+                    onClick={() => navigate(`/preview/${session.id}`)}
+                    disabled={busy}
+                  >
+                    <Muscle type={sessionMuscle(session.name)} size={54} />
+                    <span className="today-row-copy">
+                      {session.name}
+                      <SessionExercises id={session.id} />
+                    </span>
+                    <span className="today-play">
+                      <Play size={17} fill="currentColor" />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {(state.resumable || state.plan) && (
+          <button
+            type="button"
+            onClick={() => void startWorkout(null)}
+            disabled={busy}
+            className="today-empty"
+          >
+            <Plus size={18} aria-hidden /> Start empty workout
+          </button>
+        )}
+        <RecommendationBanner />
+        <div className="card today-tools">
           <button
             type="button"
             onClick={() => navigate('/coach')}
-            className="flex w-full min-h-12 items-center gap-3 rounded-xl px-1.5 text-left font-medium hover:bg-[var(--color-surface-2)]"
+            aria-label="Ask Coach"
+            className="today-row"
           >
-            <MessageCircle size={18} aria-hidden className="text-[var(--color-fg-dim)]" />
-            Ask Coach
+            <span className="today-icon">
+              <MessageCircle size={21} aria-hidden />
+            </span>
+            <span className="today-row-copy">
+              Ask Coach{' '}
+              <Sparkles
+                size={14}
+                className="inline text-purple-300"
+                aria-hidden
+              />
+              <small>
+                Adjust your day, swap an exercise, or build a workout
+              </small>
+            </span>
+            <ChevronRight size={18} aria-hidden />
           </button>
           <QuickAiNoteCard />
         </div>
       </div>
     </>
+  )
+}
+
+// Missing preview text should never stop someone opening a session.
+function SessionExercises({ id }: { id: string }) {
+  const [names, setNames] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    async function readNames() {
+      const rows = await getTemplateExercises(id)
+      const exercises = await getExercisesByIds(
+        rows.map((row) => row.exerciseId),
+      )
+      if (!cancelled) {
+        setNames(
+          rows
+            .map((row) => exercises.get(row.exerciseId)?.name)
+            .filter(Boolean)
+            .join(', '),
+        )
+      }
+    }
+    void readNames().catch(() => {
+      /* The session name is still available. */
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [id])
+  return names ? <small>{names}</small> : null
+}
+
+function SessionTitle({
+  label,
+  name,
+  children,
+}: {
+  label: string
+  name: string
+  children?: React.ReactNode
+}) {
+  return (
+    <div className="today-title">
+      <div>
+        <span>
+          <Zap size={16} fill="currentColor" /> {label}
+        </span>
+        <h2 id="today-primary-heading">{name}</h2>
+        {children}
+      </div>
+      <Muscle type={sessionMuscle(name)} size={110} />
+    </div>
   )
 }
 
@@ -310,70 +377,80 @@ function PlanCard({
 
   return (
     <section
-      className="rounded-[18px] bg-[var(--color-surface)] border border-[var(--color-border)] px-4 pt-[19px] pb-4"
+      className="card today-hero"
       aria-labelledby="today-primary-heading"
     >
-      <p className="text-[11px] font-bold uppercase tracking-[1.45px] text-[var(--color-accent)]">
-        Next up
-      </p>
-      <h2
-        id="today-primary-heading"
-        className="mt-1 text-[32px] font-bold leading-tight tracking-[-1.25px] [overflow-wrap:anywhere]"
-      >
-        {template.name}
-      </h2>
-      <p className="nums mt-px text-[13px] text-[var(--color-fg-dim)] [overflow-wrap:anywhere]">
-        {program.name} · {rows.length} {rows.length === 1 ? 'exercise' : 'exercises'} ·{' '}
-        {sets} {sets === 1 ? 'set' : 'sets'}
-      </p>
-
-      <div className="mt-4 mb-3.5">
-        {rows.length === 0 ? (
-          <p className="text-sm text-[var(--color-fg-dim)]">
-            No exercises planned yet. You can add them during the workout.
-          </p>
-        ) : (
-          <ol id="today-exercises" className="nums" aria-label="Planned exercises">
-            {visibleRows.map((row, index) => (
-              <li
-                key={row.id}
-                className="flex min-h-[43px] items-center gap-1.5 py-2 border-t border-[var(--color-border)]"
-              >
-                <span aria-hidden className="min-w-5 text-xs text-[var(--color-fg-dim)]">
-                  {String(index + 1).padStart(2, '0')}
-                </span>
-                <span className="flex-1 text-[15px] font-medium tracking-[-0.25px] [overflow-wrap:anywhere]">
-                  {row.name}
-                </span>
-                <span className="max-w-[40%] text-right text-xs text-[var(--color-fg-dim)] [overflow-wrap:anywhere]">
-                  {row.targetRepRange.trim()
-                    ? `${row.targetSets} × ${row.targetRepRange}`
-                    : `${row.targetSets} ${row.targetSets === 1 ? 'set' : 'sets'}`}
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
-        {rows.length > PREVIEW_ROWS && (
-          <button
-            type="button"
-            onClick={() => setExpanded((value) => !value)}
-            aria-expanded={expanded}
-            aria-controls="today-exercises"
-            className="flex min-h-11 w-full items-center justify-center gap-1 text-sm font-medium text-[var(--color-fg-dim)]"
-          >
-            {expanded ? 'Show less' : `Show all ${rows.length} exercises`}
-            <ChevronDown size={16} aria-hidden className={expanded ? 'rotate-180' : ''} />
-          </button>
-        )}
-      </div>
+      <SessionTitle label="Next up" name={template.name}>
+        <details className="today-targets">
+          <summary>
+            <span className="nums">
+              <span className="block">{program.name}</span>
+              <span>
+                {rows.length} {rows.length === 1 ? 'exercise' : 'exercises'} ·{' '}
+                {sets} {sets === 1 ? 'set' : 'sets'}
+              </span>
+            </span>
+            <ChevronDown size={15} aria-hidden />
+          </summary>
+          {rows.length === 0 ? (
+            <p className="text-sm text-[var(--color-fg-dim)]">
+              No exercises planned yet. You can add them during the workout.
+            </p>
+          ) : (
+            <ol
+              id="today-exercises"
+              className="nums"
+              aria-label="Planned exercises"
+            >
+              {visibleRows.map((row, index) => (
+                <li
+                  key={row.id}
+                  className="flex min-h-[43px] items-center gap-1.5 py-2 border-t border-[var(--color-border)]"
+                >
+                  <span
+                    aria-hidden
+                    className="min-w-5 text-xs text-[var(--color-fg-dim)]"
+                  >
+                    {String(index + 1).padStart(2, '0')}
+                  </span>
+                  <span className="flex-1 text-[15px] font-medium tracking-[-0.25px] [overflow-wrap:anywhere]">
+                    {row.name}
+                  </span>
+                  <span className="max-w-[40%] text-right text-xs text-[var(--color-fg-dim)] [overflow-wrap:anywhere]">
+                    {row.targetRepRange.trim()
+                      ? `${row.targetSets} × ${row.targetRepRange}`
+                      : `${row.targetSets} ${row.targetSets === 1 ? 'set' : 'sets'}`}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {rows.length > PREVIEW_ROWS && (
+            <button
+              type="button"
+              onClick={() => setExpanded((value) => !value)}
+              aria-expanded={expanded}
+              aria-controls="today-exercises"
+              className="flex min-h-11 w-full items-center justify-center gap-1 text-sm font-medium text-[var(--color-fg-dim)]"
+            >
+              {expanded ? 'Show less' : `Show all ${rows.length} exercises`}
+              <ChevronDown
+                size={16}
+                aria-hidden
+                className={expanded ? 'rotate-180' : ''}
+              />
+            </button>
+          )}
+        </details>
+      </SessionTitle>
       <button
         type="button"
         onClick={onStart}
         disabled={busy}
         className="btn-primary w-full text-base"
       >
-        <Play size={18} aria-hidden /> {busy ? 'Starting…' : 'Start workout'}
+        <Play size={17} aria-hidden fill="currentColor" />{' '}
+        {busy ? 'Starting…' : 'Start workout'}
       </button>
     </section>
   )
@@ -393,20 +470,20 @@ function GetStartedCard({
   onStartEmpty: () => void
 }) {
   return (
-    <section className="card p-5" aria-labelledby="today-primary-heading">
-      <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-[var(--color-accent)]">
-        Get started
-      </div>
-      <h2
-        id="today-primary-heading"
-        className="mt-3 text-2xl font-bold leading-tight"
-      >
-        {hasEmptyProgram ? 'Add a session to your program' : 'Create a program'}
-      </h2>
-      <p className="mt-1.5 text-sm text-[var(--color-fg-dim)]">
+    <section
+      className="card today-hero today-start"
+      aria-labelledby="today-primary-heading"
+    >
+      <SessionTitle
+        label="Get started"
+        name={
+          hasEmptyProgram ? 'Add a session to your program' : 'Create a program'
+        }
+      />
+      <p>
         {hasEmptyProgram
-          ? 'Your active program has no sessions yet. Add one to get a suggested workout here.'
-          : 'Build a reusable training template, or start logging right away and organise it later.'}
+          ? 'Add a session to see your next workout here.'
+          : 'Plan your weekly sessions or start logging a workout now.'}
       </p>
       <button
         type="button"

@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -18,6 +19,7 @@ import type {
   PlannedExercise,
 } from '../lib/chatTypes'
 import { MUSCLE_LABEL } from '../lib/muscles'
+import { ExerciseArt } from './TrainingArt'
 
 type ContextProgram = CoachLiveContext['programs'][number]
 type ContextSavedWorkout = ContextProgram['sessions'][number]
@@ -718,6 +720,16 @@ export function CoachActionCard({
       proposal.result.syncPending === true) ||
       ('syncWarning' in proposal.result &&
         typeof proposal.result.syncWarning === 'string'))
+  // A swap after logged work keeps the original sets. Show the full "keep"
+  // explanation for that case instead of drawing a crossed-out exercise.
+  const action = plan?.actions.length === 1 ? plan.actions[0] : null
+  const swap = action?.type === 'swap_active_exercise' &&
+    proposal.status === 'proposed' && !presentation?.impact && !contextUnavailable && !stale
+    ? action
+    : null
+  const replacement = swap
+    ? context?.exerciseCatalog.find((exercise) => exercise.id === swap.toExerciseId)
+    : null
   const danger = presentation?.danger ?? false
   const controlsLocked = busy || interactionLocked
   const visiblyLocked =
@@ -735,19 +747,17 @@ export function CoachActionCard({
 
   return (
     <section
-      className={`ml-8 rounded-2xl overflow-hidden transition-opacity ${
+      className={`card overflow-hidden transition-opacity [overflow-wrap:anywhere] ${
         visiblyLocked ? 'opacity-60' : ''
       }`}
-      style={{
-        background: danger ? 'oklch(0.20 0.035 25)' : 'oklch(0.22 0.025 50)',
-        border: danger
-          ? '1px solid oklch(0.48 0.14 25)'
-          : '1px solid oklch(0.42 0.1 50)',
-      }}
+      style={danger ? {
+        background: 'oklch(0.20 0.035 25)',
+        border: '1px solid oklch(0.48 0.14 25)',
+      } : undefined}
       aria-label={cardLabel}
       aria-disabled={visiblyLocked || undefined}
     >
-      <div className="px-4 py-3">
+      <div className="p-4">
         <div className="flex items-start gap-2">
           {danger ? (
             <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-300" />
@@ -762,7 +772,7 @@ export function CoachActionCard({
               {presentation?.title ?? 'Action unavailable'}
             </h3>
             {presentation && (
-              <p className="mt-1 text-sm leading-5 text-[var(--color-fg-dim)]">
+              <p className={swap && replacement ? 'sr-only' : 'mt-1 text-sm leading-5 text-[var(--color-fg-dim)]'}>
                 {presentation.summary}
               </p>
             )}
@@ -774,8 +784,24 @@ export function CoachActionCard({
           />
         </div>
 
+        {swap && replacement && (
+          <div aria-hidden="true" className="mt-3 pt-3 border-t border-[var(--color-border)] flex items-center gap-3">
+            <ExerciseArt name={replacement.name} muscle={replacement.primaryMuscle} size={50} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm text-[var(--color-fg-faint)] line-through">
+                {exerciseName(context, swap.fromExerciseId)}
+              </p>
+              <p className="font-semibold">{replacement.name}</p>
+              <p className="text-sm text-[var(--color-fg-faint)]">
+                {swap.targetSets} {swap.targetSets === 1 ? 'set' : 'sets'} · {swap.repRange}
+              </p>
+            </div>
+            <ArrowRightLeft size={20} className="shrink-0 text-[var(--color-accent)]" />
+          </div>
+        )}
+
         {plan && (
-          <div className="mt-3 space-y-2">
+          <div className="space-y-2 [&:not(:empty)]:mt-3">
             {plan.actions.length > 1 && (
               <ul className="space-y-2">
                 {plan.actions.map((action, index) => {
@@ -875,26 +901,14 @@ export function CoachActionCard({
       </div>
 
       {proposal.status === 'proposed' && (
-        <div className="grid grid-cols-2 border-t border-[var(--color-border)]">
-          <button
-            type="button"
-            onClick={onDismiss}
-            disabled={controlsLocked || reserved}
-            className="py-3 text-sm font-semibold text-[var(--color-fg-dim)] hover:bg-white/5 disabled:opacity-50"
-          >
-            Dismiss
-          </button>
+        <div className="coach-actions">
           <button
             type="button"
             onClick={onApply}
             disabled={
               controlsLocked || Boolean(invalid) || contextUnavailable || stale
             }
-            className={`py-3 inline-flex items-center justify-center gap-1.5 border-l border-[var(--color-border)] text-sm font-bold disabled:opacity-40 ${
-              danger
-                ? 'bg-red-950/30 text-red-200 hover:bg-red-950/55'
-                : 'text-[var(--color-accent)] hover:bg-white/5'
-            }`}
+            className={danger ? 'bg-red-900/60 text-red-100 hover:bg-red-900/80' : 'btn-primary'}
           >
             {busy ? (
               <LoaderCircle size={15} className="animate-spin" />
@@ -904,6 +918,14 @@ export function CoachActionCard({
               <Check size={15} />
             )}
             {presentation?.applyLabel ?? 'Apply'}
+          </button>
+          <button
+            type="button"
+            onClick={onDismiss}
+            disabled={controlsLocked || reserved}
+            className="btn-secondary"
+          >
+            Dismiss
           </button>
         </div>
       )}

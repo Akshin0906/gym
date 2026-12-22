@@ -1,10 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Search, X } from 'lucide-react'
+import { Plus, Search, X } from 'lucide-react'
 import { getExercisesForPicker } from '../db/repositories/exercises'
 import type { Exercise, MuscleGroup } from '../db/types'
 import { MUSCLE_LABEL } from '../lib/muscles'
 import { AccessibleDialog } from './AccessibleDialog'
 import { ErrorAlert } from './Feedback'
+import { ExerciseArt } from './TrainingArt'
+import '../planning.css'
 
 interface Props {
   open: boolean
@@ -109,12 +111,9 @@ export function ExercisePickerSheet({
       onClose={onClose}
       labelledBy={titleId}
       initialFocusRef={searchRef}
-      overlayClassName="items-end"
-      className="w-full flex flex-col rounded-t-2xl outline-none"
+      overlayClassName="exercise-picker-overlay items-end justify-center"
+      className="exercise-picker w-full max-w-md flex flex-col outline-none"
       style={{
-        background: 'var(--color-surface)',
-        borderTop: '1px solid var(--color-border)',
-        paddingBottom: 'var(--app-safe-area-bottom)',
         height: baseHeight,
         transform: `translateY(${translateY}px)`,
         transition: dragging.current
@@ -124,7 +123,7 @@ export function ExercisePickerSheet({
     >
         {/* Drag handle area */}
         <div
-          className="pt-2 pb-1 flex justify-center cursor-grab active:cursor-grabbing"
+          className="pt-2 pb-1.5 flex justify-center cursor-grab active:cursor-grabbing"
           onPointerDown={onHandlePointerDown}
           onPointerMove={onHandlePointerMove}
           onPointerUp={onHandlePointerUp}
@@ -133,12 +132,11 @@ export function ExercisePickerSheet({
         >
           <span
             aria-hidden
-            className="block w-10 h-1.5 rounded-full"
-            style={{ background: 'var(--color-border)' }}
+            className="block w-10 h-1.5 rounded-full bg-[var(--color-fg-faint)] opacity-50"
           />
         </div>
-        <div className="flex items-center gap-3 px-4 pb-2">
-          <h2 id={titleId} className="text-base font-bold flex-1">
+        <div className="picker-heading">
+          <h2 id={titleId}>
             {title ?? 'Add exercise'}
           </h2>
           {defaultMuscle && (
@@ -146,16 +144,7 @@ export function ExercisePickerSheet({
               type="button"
               onClick={() => setShowAll((v) => !v)}
               aria-pressed={!showAll}
-              className="min-h-11 text-xs font-medium px-3 py-1 rounded-full"
-              style={{
-                background: showAll
-                  ? 'var(--color-surface-2)'
-                  : 'oklch(0.32 0.08 250 / 0.4)',
-                color: showAll
-                  ? 'var(--color-fg-dim)'
-                  : 'var(--color-accent)',
-                border: '1px solid var(--color-border)',
-              }}
+              className="picker-muscle"
             >
               {showAll ? 'All' : MUSCLE_LABEL[defaultMuscle]}
             </button>
@@ -164,17 +153,14 @@ export function ExercisePickerSheet({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="btn-ghost min-h-11 min-w-11 p-1.5 justify-center"
+            className="header-button"
           >
-            <X size={18} />
+            <X size={22} />
           </button>
         </div>
-        <div className="px-4 pb-3 border-b border-[var(--color-border)]">
-          <div className="relative">
-            <Search
-              size={16}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-fg-faint)] pointer-events-none"
-            />
+        <div className="px-4 py-3">
+          <label className="library-search">
+            <Search size={20} aria-hidden />
             <input
               ref={searchRef}
               type="search"
@@ -182,11 +168,11 @@ export function ExercisePickerSheet({
               onChange={(e) => setQuery(e.target.value)}
               onFocus={() => setSnap('full')}
               placeholder="Search"
-              className="field pl-9 text-sm"
+              aria-label="Search exercises"
             />
-          </div>
+          </label>
         </div>
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
           {error ? (
             <div className="p-4">
               <ErrorAlert message={error} />
@@ -200,22 +186,26 @@ export function ExercisePickerSheet({
               No matches.
             </p>
           ) : (
-            <ul className="divide-y divide-[var(--color-border)]">
+            <ul className="card planning-group">
               {filtered.map((e) => (
                 <li key={e.id}>
                   <button
                     type="button"
                     onClick={() => onPick(e.id)}
-                    className="min-h-11 w-full text-left px-4 py-3 hover:bg-[var(--color-surface-2)]"
+                    className="planning-row w-full text-left hover:bg-[var(--color-surface-2)]"
                   >
-                    <div className="font-semibold">{e.name}</div>
-                    <div className="text-xs text-[var(--color-fg-faint)] mt-0.5">
-                      {MUSCLE_LABEL[e.primaryMuscle]}
-                      {e.secondaryMuscles.length > 0 &&
-                        ` · ${e.secondaryMuscles
-                          .map((m) => MUSCLE_LABEL[m])
-                          .join(', ')}`}
-                    </div>
+                    <ExerciseArt name={e.name} muscle={e.primaryMuscle} size={42} />
+                    <span className="flex-1 min-w-0">
+                      {e.name}
+                      <span className="planning-note block">
+                        {MUSCLE_LABEL[e.primaryMuscle]}
+                        {e.secondaryMuscles.length > 0 &&
+                          ` · ${e.secondaryMuscles
+                            .map((m) => MUSCLE_LABEL[m])
+                            .join(', ')}`}
+                      </span>
+                    </span>
+                    <Plus size={20} className="text-[var(--color-accent)]" aria-hidden />
                   </button>
                 </li>
               ))}

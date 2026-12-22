@@ -27,6 +27,7 @@ import type {
 } from '../db/types'
 import { normalizedExerciseName } from '../lib/exerciseName'
 import { Toast, type ToastNotice } from './Feedback'
+import '../workout.css'
 
 interface Props {
   sessionId: string
@@ -126,39 +127,34 @@ export function SetLogger({
     onChange()
   }, [undo, onChange])
 
+  // Compare only like-for-like rows. If a previous session included warm-ups,
+  // row numbers no longer align, so keep the labeled reference strip instead.
+  const compareRows =
+    previousSets.length > 0 &&
+    previousComparable &&
+    previousSets.every(isWorkingSet) &&
+    existingSets.every(
+      (set) => isWorkingSet(set) && resolveSetLoadConvention(set, snapshot) === loadConvention,
+    )
+  const reference = compareRows
+    ? previousSets.slice(existingSets.length + 1)
+    : previousSets
+
   return (
-    <div className="space-y-3">
-      {previousSets.length > 0 && (
-        <div className="px-3 py-2 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)]">
-          <div className="text-[10px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)]">
-            Last session
+    <div className={`set-logger nums${compareRows ? ' with-prior' : ''}`}>
+      {reference.length > 0 && (
+        <div className="set-reference">
+          <p>
+            {compareRows ? 'More from last session' : 'Last session'}
             {!previousComparable && ' · different measurement'}
-          </div>
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-sm nums text-[var(--color-fg-dim)]">
-            {previousSets.map((s) => (
-              <span key={s.id}>
-                <span className="text-[var(--color-fg)] font-semibold">
-                  {s.weightLbs}
-                </span>
-                <span className="text-[var(--color-fg-faint)]">
-                  {' '}
-                  {LOAD_CONVENTION_SHORT_LABELS[resolveSetLoadConvention(s)]}
-                </span>
-                <span className="text-[var(--color-fg-faint)]"> × </span>
-                <span className="text-[var(--color-fg)] font-semibold">
-                  {s.reps}
-                </span>
-                {s.rpe !== null && (
-                  <span className="text-[var(--color-fg-faint)]"> @{s.rpe}</span>
-                )}
-                {!isWorkingSet(s) && (
-                  <span className="text-[var(--color-fg-faint)]"> warm-up</span>
-                )}
-              </span>
+          </p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {reference.map((set) => (
+              <PriorValue key={set.id} set={set} />
             ))}
           </div>
           {!previousComparable && (
-            <p className="mt-1 text-[11px] text-[var(--color-fg-faint)]">
+            <p className="mt-1">
               Recorded under a different load measurement, so these numbers are
               shown for reference only and are not pre-filled.
             </p>
@@ -166,14 +162,24 @@ export function SetLogger({
         </div>
       )}
 
+      <div className="set-line set-labels" aria-hidden="true">
+        <span>Set</span>
+        {compareRows && <span>Previous</span>}
+        <span>{loadLabel(loadConvention)}</span>
+        <span>Reps</span>
+        <span>RPE</span>
+        <Check size={14} strokeWidth={2.7} />
+      </div>
       {existingSets.length > 0 && (
-        <ul className="space-y-1.5">
-          {existingSets.map((s) => (
+        <ul>
+          {existingSets.map((s, index) => (
             <SetRow
               key={s.id}
               set={s}
               singleArm={singleArm}
               snapshot={snapshot}
+              loadConvention={loadConvention}
+              prior={compareRows ? previousSets[index] ?? null : undefined}
               onChange={onChange}
               onDelete={() => void handleDelete(s)}
               onDraftChange={onDraftChange}
@@ -190,14 +196,13 @@ export function SetLogger({
             ? Math.max(...existingSets.map((s) => s.setNumber)) + 1
             : 1
         }
+        prior={compareRows ? previousSets[existingSets.length] ?? null : undefined}
         previousSet={lastWorkingHere ?? lastWorkingPrevious}
         defaultRestSeconds={defaultRestSeconds}
         loadConvention={loadConvention}
         dumbbellCount={dumbbellCount}
         singleArm={singleArm}
-        onLogged={() => {
-          onChange()
-        }}
+        onLogged={onChange}
         onStartRest={onStartRest}
         onDraftChange={onDraftChange}
       />
@@ -212,25 +217,39 @@ export function SetLogger({
   )
 }
 
-function SetNumberBadge({ n }: { n: number }) {
+// Compact enough for the load column on a phone. The hint gives the full unit.
+function loadLabel(convention: LoadConvention) {
+  return convention === 'per_dumbbell' ? 'lb each' : LOAD_CONVENTION_SHORT_LABELS[convention]
+}
+
+function PriorValue({ set }: { set?: LoggedSet | null }) {
+  if (set === undefined) return null
+  if (!set) return <span className="set-prior">—</span>
   return (
-    <div className="shrink-0 w-8 h-8 rounded-full bg-[var(--color-surface-2)] border border-[var(--color-border)] flex items-center justify-center text-sm font-bold nums text-[var(--color-fg-dim)]">
-      {n}
-    </div>
+    <span className="set-prior">
+      <span className="sr-only">Previous session, </span>
+      {set.weightLbs} {loadLabel(resolveSetLoadConvention(set))} × {set.reps}
+      {set.rpe !== null && ` @${set.rpe}`}
+      {!isWorkingSet(set) && ' warm-up'}
+    </span>
   )
 }
 
 function SetRow({
   set,
-  snapshot,
   singleArm,
+  snapshot,
+  prior,
+  loadConvention,
   onChange,
   onDelete,
   onDraftChange,
 }: {
   set: LoggedSet
-  snapshot?: Props['snapshot']
   singleArm: boolean
+  snapshot?: Props['snapshot']
+  prior?: LoggedSet | null
+  loadConvention: LoadConvention
   onChange: () => void
   onDelete: () => void
   onDraftChange?: (draftId: string, dirty: boolean) => void
@@ -245,6 +264,7 @@ function SetRow({
   const editConvention = resolveSetLoadConvention(set, snapshot)
   const dumbbellCount = resolveSetDumbbellCount(set, snapshot)
   const repsPerArm = singleArm && editConvention === 'per_dumbbell' && dumbbellCount === 2
+  const unitOverride = editConvention !== loadConvention ? editConvention : undefined
   const editDirty =
     editing &&
     (w !== String(set.weightLbs) ||
@@ -314,17 +334,17 @@ function SetRow({
 
   if (editing) {
     return (
-      <li className="rounded-xl bg-[var(--color-surface)] border border-[var(--color-accent)] p-3 space-y-2">
-        <div className="flex items-center gap-2">
-          <SetNumberBadge n={set.setNumber} />
+      <li className="set-editor">
+        <div className="set-line">
+          <span><span className="sr-only">Set </span>{set.setNumber}</span>
+          <PriorValue set={prior} />
           <NumField
             value={w}
             setValue={setW}
-            placeholder={LOAD_CONVENTION_SHORT_LABELS[editConvention]}
+            placeholder={loadLabel(editConvention)}
             ariaLabel={weightFieldLabel(editConvention)}
             allowZero={allowsZeroLoad(editConvention)}
           />
-          <span className="text-[var(--color-fg-faint)]">×</span>
           <NumField
             value={r}
             setValue={setR}
@@ -338,12 +358,22 @@ function SetRow({
             ariaLabel="RPE"
             optional
           />
+          <Pencil size={16} />
         </div>
+        <RowInfo set={set} unit={unitOverride} />
         {editConvention === 'per_dumbbell' && (
           <DumbbellLoggingHint count={dumbbellCount} singleArm={singleArm} />
         )}
         {error && <p className="text-xs text-red-400 px-1">{error}</p>}
-        <div className="flex gap-2">
+        <div className="set-actions">
+          <button
+            type="button"
+            aria-label="Delete set"
+            onClick={onDelete}
+            className="btn-ghost text-red-400"
+          >
+            <Trash2 size={17} />
+          </button>
           <button
             type="button"
             onClick={() => void save()}
@@ -385,7 +415,7 @@ function SetRow({
       </button>
       {/* Set row content (slides) */}
       <div
-        className="flex items-center gap-3 pl-2 pr-2 py-2 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] relative"
+        className="set-record"
         style={{
           transform: `translateX(${dragX}px)`,
           transition: startX.current === null ? 'transform 220ms cubic-bezier(0.3, 0.9, 0.4, 1.1)' : 'none',
@@ -408,52 +438,51 @@ function SetRow({
           }
         }}
       >
-        <SetNumberBadge n={set.setNumber} />
-        <div className="flex-1 nums">
-          <span className="text-lg font-bold">{set.weightLbs}</span>
-          <span className="text-[var(--color-fg-faint)] mx-1.5">×</span>
-          <span className="text-lg font-bold">{set.reps}</span>
-          {set.rpe !== null && (
-            <span className="text-sm text-[var(--color-fg-faint)] ml-2">
-              @{set.rpe}
-            </span>
-          )}
-          {setKindOf(set) === 'warmup' && (
-            <span
-              className="ml-2 align-middle rounded-full border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider"
-              style={{
-                color: 'var(--color-fg-faint)',
-                borderColor: 'var(--color-border)',
-              }}
-            >
-              Warm-up
-            </span>
-          )}
+        <div className="set-line">
+          <span><span className="sr-only">Set </span>{set.setNumber}</span>
+          <PriorValue set={prior} />
+          <strong>
+            <span className="sr-only">{weightFieldLabel(editConvention)} </span>
+            {set.weightLbs}
+          </strong>
+          <strong>
+            {set.reps}
+            <span className="sr-only">{repsPerArm ? ' reps per arm' : ' reps'}</span>
+          </strong>
+          <strong><span className="sr-only">RPE </span>{set.rpe ?? '–'}</strong>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              if (revealed) return collapse()
+              setW(String(set.weightLbs))
+              setR(String(set.reps))
+              setRpe(set.rpe === null ? '' : String(set.rpe))
+              setError(null)
+              setEditing(true)
+            }}
+            aria-label="Edit set"
+            title="Edit set"
+            className="set-edit"
+          >
+            <Check size={18} strokeWidth={3.3} />
+            <Pencil size={16} />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            setEditing(true)
-          }}
-          aria-label="Edit set"
-          className="min-h-11 min-w-11 grid place-items-center text-[var(--color-fg-faint)] hover:text-[var(--color-fg)]"
-        >
-          <Pencil size={16} />
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            onDelete()
-          }}
-          aria-label="Delete set"
-          className="min-h-11 min-w-11 grid place-items-center text-[var(--color-fg-faint)] hover:text-red-400"
-        >
-          <Trash2 size={16} />
-        </button>
+        <RowInfo set={set} unit={unitOverride} />
       </div>
     </li>
+  )
+}
+
+// A legacy or imported row may use a different measurement from the heading.
+function RowInfo({ set, unit }: { set: LoggedSet; unit?: LoadConvention }) {
+  if (!unit && isWorkingSet(set)) return null
+  return (
+    <div className="set-info">
+      {!isWorkingSet(set) && <span>Warm-up</span>}
+      {unit && <span>{weightFieldLabel(unit)}</span>}
+    </div>
   )
 }
 
@@ -461,6 +490,7 @@ function NewSetRow({
   sessionId,
   exerciseId,
   nextSetNumber,
+  prior,
   previousSet,
   defaultRestSeconds,
   loadConvention,
@@ -473,6 +503,7 @@ function NewSetRow({
   sessionId: string
   exerciseId: string
   nextSetNumber: number
+  prior?: LoggedSet | null
   previousSet: LoggedSet | null
   defaultRestSeconds: number
   loadConvention: LoadConvention
@@ -538,18 +569,17 @@ function NewSetRow({
         e.preventDefault()
         void submit()
       }}
-      className="rounded-xl bg-[var(--color-surface)] border border-dashed border-[var(--color-border)] p-3 space-y-3"
     >
-      <div className="flex items-center gap-2">
-        <SetNumberBadge n={nextSetNumber} />
+      <div className="set-line">
+        <span><span className="sr-only">Set </span>{nextSetNumber}</span>
+        <PriorValue set={prior} />
         <NumField
           value={w}
           setValue={setW}
-          placeholder={LOAD_CONVENTION_SHORT_LABELS[loadConvention]}
+          placeholder={loadLabel(loadConvention)}
           ariaLabel={weightFieldLabel(loadConvention)}
           allowZero={allowsZeroLoad(loadConvention)}
         />
-        <span className="text-[var(--color-fg-faint)]">×</span>
         <NumField
           value={r}
           setValue={setR}
@@ -563,12 +593,13 @@ function NewSetRow({
           ariaLabel="RPE"
           optional
         />
+        <Pencil size={16} />
       </div>
       {loadConvention === 'per_dumbbell' && (
         <DumbbellLoggingHint count={dumbbellCount} singleArm={singleArm} />
       )}
       {error && <p className="text-xs text-red-400 px-1">{error}</p>}
-      <div className="flex gap-2">
+      <div className="set-actions">
         <button
           type="submit"
           disabled={busy}
@@ -608,7 +639,7 @@ function DumbbellLoggingHint({ count, singleArm }: { count?: DumbbellCount; sing
     repsHint = 'This set has no dumbbell count and is excluded from volume.'
   }
   return (
-    <p className="text-xs text-[var(--color-fg-dim)]">
+    <p className="set-load-hint">
       Enter the weight of one dumbbell. {repsHint}
     </p>
   )
@@ -669,7 +700,7 @@ function NumField({
       placeholder={placeholder}
       aria-label={ariaLabel}
       required={!optional}
-      className="field-inset flex-1 min-w-0 px-2 py-3 text-lg"
+      className="set-input"
     />
   )
 }

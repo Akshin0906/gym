@@ -159,7 +159,7 @@ const safeUrlTransform: UrlTransform = (url, key) => {
 
 export function CoachMessageBody({ text }: { text: string }) {
   return (
-    <div className="min-w-0 text-sm leading-6 [overflow-wrap:anywhere]">
+    <div className="min-w-0 [overflow-wrap:anywhere]">
       <Markdown
         allowedElements={ALLOWED_ELEMENTS}
         components={COMPONENTS}

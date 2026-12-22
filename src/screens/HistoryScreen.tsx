@@ -7,20 +7,23 @@ import {
   format,
   isSameDay,
   isSameMonth,
+  isToday,
   startOfMonth,
   startOfWeek,
   subMonths,
 } from 'date-fns'
 import { Link } from 'react-router'
-import { Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
 import { ErrorAlert } from '../components/Feedback'
 import { Header, SettingsLink } from '../components/Header'
 import { HistoryListSkeleton } from '../components/Skeleton'
+import { Muscle, sessionMuscle } from '../components/TrainingArt'
 import { deleteSession, listSessionsDesc } from '../db/repositories/sessions'
 import type { WorkoutSession } from '../db/types'
-import { relativeOrAbsolute, shortDate } from '../lib/dates'
+import { relativeOrAbsolute } from '../lib/dates'
 import { useActiveWorkout } from '../store/activeWorkout'
 import { useTimer } from '../store/timer'
+import '../planning.css'
 
 type View = 'list' | 'calendar'
 
@@ -61,62 +64,37 @@ export function HistoryScreen() {
 
   return (
     <>
-      <Header
-        title="History"
-        right={
-          <div className="flex items-center gap-1">
-            <div
-              className="flex bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-0.5"
-              role="group"
-              aria-label="History view"
-            >
-              <button
-                type="button"
-                onClick={() => setView('list')}
-                aria-pressed={view === 'list'}
-                className={`min-h-11 text-xs font-medium px-2.5 py-1 rounded-md transition-colors ${
-                  view === 'list'
-                    ? 'bg-[var(--color-surface-2)] text-[var(--color-fg)]'
-                    : 'text-[var(--color-fg-faint)]'
-                }`}
-              >
-                List
-              </button>
-              <button
-                type="button"
-                onClick={() => setView('calendar')}
-                aria-pressed={view === 'calendar'}
-                className={`min-h-11 text-xs font-medium px-2.5 py-1 rounded-md transition-colors ${
-                  view === 'calendar'
-                    ? 'bg-[var(--color-surface-2)] text-[var(--color-fg)]'
-                    : 'text-[var(--color-fg-faint)]'
-                }`}
-              >
-                Cal
-              </button>
-            </div>
-            <SettingsLink />
-          </div>
-        }
-      />
-
-      {error && (
-        <div className="px-4 pt-4 max-w-2xl mx-auto">
-          <ErrorAlert message={error} />
+      <Header title="History" right={<SettingsLink />} />
+      <div className="max-w-md mx-auto px-4 pb-8">
+        <div className="history-switch" role="group" aria-label="History view">
+          <button
+            type="button"
+            onClick={() => setView('list')}
+            aria-pressed={view === 'list'}
+          >
+            List
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('calendar')}
+            aria-pressed={view === 'calendar'}
+          >
+            Calendar
+          </button>
         </div>
-      )}
-
-      {sessions === null ? (
-        <HistoryListSkeleton />
-      ) : sessions.length === 0 ? (
-        <p className="p-6 text-[var(--color-fg-faint)] text-center">
-          No workouts logged yet.
-        </p>
-      ) : view === 'list' ? (
-        <ListView sessions={sessions} onDelete={handleDelete} />
-      ) : (
-        <CalendarView sessions={sessions} />
-      )}
+        {error && <ErrorAlert message={error} />}
+        {sessions === null ? (
+          <HistoryListSkeleton />
+        ) : sessions.length === 0 ? (
+          <p className="card p-6 text-[var(--color-fg-dim)] text-center">
+            No workouts logged yet.
+          </p>
+        ) : view === 'list' ? (
+          <ListView sessions={sessions} onDelete={handleDelete} />
+        ) : (
+          <CalendarView sessions={sessions} />
+        )}
+      </div>
     </>
   )
 }
@@ -129,7 +107,7 @@ function ListView({
   onDelete: (id: string) => Promise<void>
 }) {
   return (
-    <ul className="px-4 py-4 space-y-2 max-w-2xl mx-auto">
+    <ul className="card planning-group">
       {sessions.map((s) => (
         <SessionRow key={s.id} session={s} onDelete={onDelete} />
       ))}
@@ -150,35 +128,31 @@ function SessionRow({
   }
 
   return (
-    <li className="card-tight overflow-hidden flex items-stretch">
+    <li className="flex items-stretch">
       <Link
         to={`/history/${session.id}`}
-        className="min-h-14 min-w-0 flex-1 px-3 py-3 hover:bg-[var(--color-surface-2)]"
+        className="planning-row min-w-0 flex-1"
       >
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold truncate">{session.name}</span>
-          {session.completedAt === null && (
-            <span
-              className="text-[10px] font-bold uppercase tracking-widest shrink-0 px-1.5 py-0.5 rounded"
-              style={{
-                color: 'oklch(0.18 0.04 50)',
-                background: 'var(--color-accent)',
-              }}
-            >
-              Live
-            </span>
-          )}
+        <Muscle type={sessionMuscle(session.name)} size={48} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span>{session.name}</span>
+            {session.completedAt === null && (
+              <span className="text-xs text-[var(--color-accent)]">Live</span>
+            )}
+          </div>
+          <p className="planning-note">
+            {relativeOrAbsolute(session.startedAt)}
+            {session.programName && ` · ${session.programName}`}
+          </p>
         </div>
-        <div className="text-xs text-[var(--color-fg-faint)] mt-0.5">
-          {relativeOrAbsolute(session.startedAt)}
-          {session.programName && ` · ${session.programName}`}
-        </div>
+        <ChevronRight size={18} aria-hidden />
       </Link>
       <button
         type="button"
         aria-label={`Delete ${session.name}`}
         onClick={() => void handleDeleteClick()}
-        className="min-h-11 min-w-11 px-3 grid place-items-center border-l border-[var(--color-border)] text-red-300 hover:bg-red-950/35"
+        className="min-h-11 min-w-11 px-3 grid place-items-center text-red-300 hover:bg-red-950/35"
       >
         <Trash2 size={17} aria-hidden="true" />
       </button>
@@ -213,91 +187,83 @@ function CalendarView({ sessions }: { sessions: WorkoutSession[] }) {
     : []
 
   return (
-    <div className="px-2 sm:px-4 py-4 max-w-2xl mx-auto">
-      <div className="flex items-center justify-between mb-3">
-        <button
-          type="button"
-          onClick={() => {
-            setMonth(subMonths(month, 1))
-            setSelected(null)
-          }}
-          className="btn-ghost min-h-11 min-w-11 p-1.5 justify-center"
-          aria-label="Previous month"
-        >
-          ‹
-        </button>
-        <h2 className="text-base font-bold">{format(month, 'MMMM yyyy')}</h2>
-        <button
-          type="button"
-          onClick={() => {
-            setMonth(addMonths(month, 1))
-            setSelected(null)
-          }}
-          className="btn-ghost min-h-11 min-w-11 p-1.5 justify-center"
-          aria-label="Next month"
-        >
-          ›
-        </button>
-      </div>
+    <>
+      <div className="card history-calendar">
+        <div className="history-month">
+          <button
+            type="button"
+            onClick={() => {
+              setMonth(subMonths(month, 1))
+              setSelected(null)
+            }}
+            aria-label="Previous month"
+          >
+            <ChevronLeft size={24} aria-hidden />
+          </button>
+          <h2 className="text-lg font-semibold" aria-live="polite">{format(month, 'MMMM yyyy')}</h2>
+          <button
+            type="button"
+            onClick={() => {
+              setMonth(addMonths(month, 1))
+              setSelected(null)
+            }}
+            aria-label="Next month"
+          >
+            <ChevronRight size={24} aria-hidden />
+          </button>
+        </div>
 
-      <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold tracking-widest text-[var(--color-fg-faint)] mb-1">
-        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
-          <div key={i}>{d}</div>
-        ))}
-      </div>
+        <div className="grid grid-cols-7 text-center text-xs font-semibold text-[var(--color-fg-faint)] mb-2">
+          {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
+            <div key={i}>{d}</div>
+          ))}
+        </div>
 
-      <div className="grid grid-cols-7 gap-1">
-        {days.map((d) => {
-          const key = format(d, 'yyyy-MM-dd')
-          const hasSession = sessionsByDay.has(key)
-          const inMonth = isSameMonth(d, month)
-          const isSel = selected && isSameDay(d, selected)
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setSelected(d)}
-              aria-label={`${format(d, 'EEEE, MMMM d')}${hasSession ? `, ${sessionsByDay.get(key)?.length ?? 0} workout${(sessionsByDay.get(key)?.length ?? 0) === 1 ? '' : 's'}` : ', no workouts'}`}
-              aria-pressed={Boolean(isSel)}
-              className={`min-h-11 flex flex-col items-center justify-center text-sm rounded-lg nums ${
-                inMonth
-                  ? 'text-[var(--color-fg)]'
-                  : 'text-[var(--color-fg-faint)]/40'
-              } ${isSel ? 'bg-[var(--color-surface-2)] border border-[var(--color-border)]' : ''} hover:bg-[var(--color-surface)]`}
-            >
-              <span>{format(d, 'd')}</span>
-              {hasSession && (
-                <span
-                  className="block w-1.5 h-1.5 rounded-full mt-0.5"
-                  style={{ background: 'var(--color-accent)' }}
-                />
-              )}
-            </button>
-          )
-        })}
+        <div className="history-days nums">
+          {days.map((d) => {
+            const key = format(d, 'yyyy-MM-dd')
+            const hasSession = sessionsByDay.has(key)
+            const inMonth = isSameMonth(d, month)
+            const isSel = selected && isSameDay(d, selected)
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSelected(d)}
+                aria-label={`${format(d, 'EEEE, MMMM d')}${hasSession ? `, ${sessionsByDay.get(key)?.length ?? 0} workout${(sessionsByDay.get(key)?.length ?? 0) === 1 ? '' : 's'}` : ', no workouts'}`}
+                aria-pressed={Boolean(isSel)}
+                aria-current={isToday(d) ? 'date' : undefined}
+                className={inMonth ? undefined : 'text-[var(--color-fg-faint)]'}
+              >
+                <span>{format(d, 'd')}</span>
+                {hasSession && <i aria-hidden />}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {selected && (
-        <div className="mt-5">
-          <h3 className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)] mb-2 px-1">
-            {shortDate(selected.getTime())}
+        <div className="mt-5" aria-live="polite">
+          <h3 className="planning-title">
+            {format(selected, 'EEEE, MMMM d')}
           </h3>
           {selectedSessions.length === 0 ? (
-            <p className="text-sm text-[var(--color-fg-faint)]">No workouts.</p>
+            <p className="card p-4 text-sm text-[var(--color-fg-faint)]">No workouts.</p>
           ) : (
-            <ul className="space-y-2">
+            <ul className="card planning-group">
               {selectedSessions.map((s) => (
                 <li key={s.id}>
                   <Link
                     to={`/history/${s.id}`}
-                    className="card-tight block px-3 py-3 hover:bg-[var(--color-surface-2)]"
+                    className="planning-row"
                   >
-                    <div className="font-semibold">{s.name}</div>
-                    {s.programName && (
-                      <div className="text-xs text-[var(--color-fg-faint)] mt-0.5">
-                        {s.programName}
-                      </div>
-                    )}
+                    <Muscle type={sessionMuscle(s.name)} size={56} />
+                    <div className="min-w-0 flex-1">
+                      {s.name}
+                      {s.programName && <p className="planning-note">{s.programName}</p>}
+                    </div>
+                    <ChevronRight size={18} aria-hidden />
                   </Link>
                 </li>
               ))}
@@ -305,6 +271,6 @@ function CalendarView({ sessions }: { sessions: WorkoutSession[] }) {
           )}
         </div>
       )}
-    </div>
+    </>
   )
 }

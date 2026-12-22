@@ -264,7 +264,7 @@ function FactTiles({
       <FactTile
         label="Duration"
         value={facts ? String(facts.durationMinutes) : '—'}
-        caption="minutes"
+        caption={facts?.durationMinutes === 1 ? 'minute' : 'minutes'}
         delta={
           comparison
             ? { text: durationDeltaText(comparison.durationDeltaMinutes), accent: false }

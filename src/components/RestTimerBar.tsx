@@ -8,10 +8,8 @@ const SLIDER_MIN = 1
 const BASE_SLIDER_MAX = 300
 
 export function RestTimerBar({
-  tabBarHidden = false,
   coachMode = false,
 }: {
-  tabBarHidden?: boolean
   coachMode?: boolean
 }) {
   const expiresAt = useTimer((s) => s.expiresAt)
@@ -132,7 +130,7 @@ export function RestTimerBar({
         overlayClassName="items-center justify-center px-6 backdrop-blur-md"
         className="relative w-full max-w-sm rounded-3xl p-6"
         style={{
-          background: 'oklch(0.205 0 0)',
+          background: 'var(--color-surface-2)',
           border: '1px solid var(--color-border)',
           boxShadow: '0 12px 40px oklch(0 0 0 / 0.6)',
         }}
@@ -216,26 +214,23 @@ export function RestTimerBar({
 
   return (
     <div
-      className={`fixed inset-x-0 z-40 px-3 ${flashing ? 'animate-pulse' : ''}`}
+      className={`rest-minibar fixed inset-x-0 z-40 px-3 ${flashing ? 'animate-pulse' : ''}`}
       style={{
         // Coach keeps the timer immediately above its measured composer,
         // including the conditional suggestion row and safe-area padding.
         bottom: coachMode
           ? `${coachComposerHeight}px`
-          : tabBarHidden
-            ? 'var(--app-safe-area-bottom)'
-            : 'var(--tab-bar-height)',
+          : 'var(--tab-bar-height)',
       }}
     >
       <div
-        className="mx-auto max-w-md rounded-t-xl px-3 py-2.5"
+        className="mx-auto max-w-md rounded-2xl px-3 py-2.5"
         style={{
-          background: flashing ? 'oklch(0.74 0.18 50)' : 'oklch(0.205 0 0)',
-          color: flashing ? 'oklch(0.18 0.04 50)' : 'var(--color-fg)',
+          background: flashing ? 'var(--color-action)' : 'var(--color-surface-2)',
+          color: flashing ? 'white' : 'var(--color-fg)',
           border: flashing
-            ? '1px solid oklch(0.66 0.21 45)'
+            ? '1px solid var(--color-accent)'
             : '1px solid var(--color-border)',
-          borderBottom: 'none',
         }}
       >
         <div className="flex items-center gap-3">
@@ -267,7 +262,7 @@ export function RestTimerBar({
                 className="h-1 rounded mt-1 overflow-hidden"
                 style={{
                   background: flashing
-                    ? 'oklch(0.18 0.04 50 / 0.25)'
+                    ? '#ffffff40'
                     : 'oklch(0 0 0 / 0.4)',
                 }}
               >
@@ -276,7 +271,7 @@ export function RestTimerBar({
                   style={{
                     width: `${pct}%`,
                     background: flashing
-                      ? 'oklch(0.18 0.04 50)'
+                      ? 'white'
                       : 'var(--color-accent)',
                     transition: 'width 200ms linear',
                   }}
@@ -290,7 +285,7 @@ export function RestTimerBar({
               onClick={dismissFlash}
               aria-label="Dismiss"
               className="shrink-0 p-1.5"
-              style={{ color: 'oklch(0.18 0.04 50)' }}
+              style={{ color: 'white' }}
             >
               <X size={16} strokeWidth={2.5} />
             </button>

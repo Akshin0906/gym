@@ -51,6 +51,7 @@ import {
 } from '../lib/chatTypes'
 import { assertCoachSnapshotBase, uploadCloudSnapshot } from '../lib/cloud'
 import { useActiveWorkout } from '../store/activeWorkout'
+import '../stats-coach.css'
 
 function safeReturnPath(raw: string | null): string {
   return raw && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/'
@@ -90,36 +91,25 @@ function MessageBubble({ message }: { message: CoachMessage }) {
   return (
     <article
       aria-label={user ? 'You' : 'Coach'}
-      className={`flex ${user ? 'justify-end' : 'justify-start'}`}
+      className={`coach-message ${user ? 'coach-user' : 'coach-reply'}`}
     >
-      <div
-        className={`min-w-0 rounded-2xl px-4 py-3 ${
-          user
-            ? 'max-w-[88%] rounded-br-md bg-[var(--color-accent)] text-black'
-            : 'w-full rounded-bl-md bg-[var(--color-surface)] border border-[var(--color-border)]'
-        }`}
-      >
-        {!user && (
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--color-accent)]">
-            <Bot size={13} /> Coach
-            {message.reasoningEffort !== null && (
-              <span className="inline-flex items-center gap-1 normal-case tracking-normal font-medium text-[var(--color-fg-faint)]">
-                <Sparkles size={11} />{' '}
-                {COACH_REASONING_EFFORT_LABELS[message.reasoningEffort]}
-              </span>
-            )}
-          </div>
-        )}
+      {!user && (
+        <div className="coach-message-label">
+          <Sparkles size={15} /> Coach
+          {message.reasoningEffort !== null && (
+            <span className="text-[var(--color-fg-faint)]">
+              · {COACH_REASONING_EFFORT_LABELS[message.reasoningEffort]}
+            </span>
+          )}
+        </div>
+      )}
+      <div className="coach-bubble">
         {user ? (
-          <p className="whitespace-pre-wrap text-sm leading-6">{message.text}</p>
+          <p className="whitespace-pre-wrap">{message.text}</p>
         ) : (
           <CoachMessageBody text={message.text} />
         )}
-        <div
-          className={`mt-1.5 text-[10px] nums ${
-            user ? 'text-black/55 text-right' : 'text-[var(--color-fg-faint)]'
-          }`}
-        >
+        <div className="mt-1 text-[11px] text-right nums">
           {new Date(message.createdAt).toLocaleTimeString([], {
             hour: 'numeric',
             minute: '2-digit',
@@ -877,7 +867,7 @@ export function CoachScreen() {
               (messages.length === 0 && proposals.length === 0)
             }
             aria-label="Clear Coach conversation"
-            className="min-h-11 min-w-11 grid place-items-center text-[var(--color-fg-faint)] hover:text-red-300 disabled:opacity-30"
+            className="header-button disabled:opacity-30"
           >
             <Trash2 size={18} />
           </button>
@@ -901,7 +891,7 @@ export function CoachScreen() {
           aria-live="polite"
           aria-relevant="additions text"
           aria-busy={loading || sending || clearing}
-          className="max-w-md mx-auto px-3 pt-4 pb-16 space-y-3"
+          className="max-w-md mx-auto px-4 pt-5 pb-5 space-y-5"
         >
           {pageError && (
             <div
@@ -930,11 +920,11 @@ export function CoachScreen() {
               <LoaderCircle size={17} className="animate-spin" /> Loading Coach…
             </div>
           ) : messages.length === 0 && proposals.length === 0 ? (
-            <div className="py-12 px-6 text-center">
-              <div className="mx-auto w-12 h-12 rounded-2xl flex items-center justify-center bg-[var(--color-accent-soft)] text-[var(--color-accent)]">
+            <div className="py-10 px-3 text-center">
+              <div className="mx-auto w-14 h-14 rounded-[18px] flex items-center justify-center bg-[#392758] text-[#bf91ff]">
                 <Bot size={25} />
               </div>
-              <h2 className="mt-4 text-xl font-bold">What are we working on?</h2>
+              <h2 className="mt-4 text-[22px] tracking-tight font-bold">What are we working on?</h2>
               <p className="mt-2 text-sm leading-6 text-[var(--color-fg-dim)]">
                 Talk through today’s training, edit programs or saved workouts, or
                 create a custom exercise. I’ll always show changes before applying

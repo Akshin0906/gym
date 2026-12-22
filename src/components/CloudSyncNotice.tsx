@@ -120,10 +120,10 @@ function LocalDeviceStatus() {
         type="button"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
-        className="flex items-center min-h-11 gap-1.5 px-1 text-[var(--color-fg-dim)]"
+        className="header-button" title="On this device only"
       >
-        <CloudOff size={15} aria-hidden="true" />
-        <span className="text-xs font-medium">On this device only</span>
+        <CloudOff size={20} aria-hidden="true" />
+        <span className="sr-only">On this device only</span>
       </button>
       <AccessibleDialog
         open={open}

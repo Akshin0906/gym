@@ -51,14 +51,14 @@ export function CoachComposer({
 
   return (
     <div
-      className="shrink-0 px-3 pt-2"
+      className="shrink-0 px-4 pt-2"
       style={{
         paddingBottom: 'max(0.75rem, var(--app-safe-area-bottom))',
         background: 'linear-gradient(to top, var(--color-bg) 84%, transparent)',
       }}
     >
       {!text && (
-        <div className="flex gap-2 overflow-x-auto pb-2" aria-label="Suggestions">
+        <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none]" aria-label="Suggestions">
           {prompts.map((prompt) => (
             <button
               key={prompt}
@@ -69,7 +69,7 @@ export function CoachComposer({
                 requestAnimationFrame(() => textareaRef.current?.focus())
               }}
               disabled={disabled}
-              className="shrink-0 rounded-full px-3 py-1.5 text-xs text-[var(--color-fg-dim)] bg-[var(--color-surface)] border border-[var(--color-border)] hover:text-[var(--color-fg)] disabled:opacity-50"
+              className="shrink-0 rounded-full px-3 py-2 text-[13px] text-[var(--color-accent)] bg-[var(--color-surface)] hover:text-[var(--color-fg)] disabled:opacity-50"
             >
               {prompt}
             </button>
@@ -77,7 +77,14 @@ export function CoachComposer({
         </div>
       )}
 
-      <div className="rounded-2xl p-2 bg-[var(--color-surface)] border border-[var(--color-border)] shadow-xl">
+      <div className="mb-2 flex items-center gap-3 text-xs text-[var(--color-fg-faint)]">
+        <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold text-[#bf91ff] bg-[#302440]">
+          <Sparkles size={14} />
+          {COACH_REASONING_EFFORT_LABELS[COACH_REQUEST_REASONING_EFFORT]}
+        </span>
+        {COACH_MODEL}
+      </div>
+      <div className="coach-input">
         <textarea
           ref={textareaRef}
           value={text}
@@ -91,37 +98,21 @@ export function CoachComposer({
               void submit()
             }
           }}
-          rows={2}
+          rows={text ? 2 : 1}
           disabled={disabled}
           placeholder={hasActiveWorkout ? 'Ask about this workout…' : 'Ask your coach…'}
           aria-label="Message Coach"
           className="w-full resize-none bg-transparent px-2 py-1.5 text-base leading-6 outline-none placeholder:text-[var(--color-fg-faint)] disabled:opacity-60"
         />
-        <div className="flex items-center gap-2 pt-1">
-          <span
-            className="min-h-11 inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold border"
-            style={{
-              color: 'var(--color-accent)',
-              background: 'var(--color-accent-soft)',
-              borderColor: 'var(--color-accent-strong)',
-            }}
-          >
-            <Sparkles size={13} />
-            {COACH_REASONING_EFFORT_LABELS[COACH_REQUEST_REASONING_EFFORT]}
-          </span>
-          <span className="flex-1 text-[10px] text-[var(--color-fg-faint)]">
-            {COACH_MODEL}
-          </span>
-          <button
-            type="button"
-            onClick={() => void submit()}
-            disabled={disabled || !text.trim()}
-            aria-label="Send message"
-            className="w-11 h-11 rounded-full flex items-center justify-center bg-[var(--color-accent)] text-black disabled:opacity-35"
-          >
-            <ArrowUp size={18} strokeWidth={2.5} />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => void submit()}
+          disabled={disabled || !text.trim()}
+          aria-label="Send message"
+          className="w-11 h-11 shrink-0 rounded-full grid place-items-center bg-[var(--color-action)] text-white disabled:opacity-60"
+        >
+          <ArrowUp size={20} strokeWidth={2.5} />
+        </button>
       </div>
     </div>
   )

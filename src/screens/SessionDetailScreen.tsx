@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
+import { ExerciseArt } from '../components/TrainingArt'
 import { Header } from '../components/Header'
 import { LoadFailure } from '../components/Feedback'
 import { SessionAttainmentCard } from '../components/SessionAttainmentCard'
@@ -145,7 +146,7 @@ export function SessionDetailScreen() {
           .join(' · ')}
         back="/history"
       />
-      <div className="px-4 py-4 space-y-6">
+      <div className="workout-stack session-details">
         {attainment && attainment.exercises.length > 0 && (
           <SessionAttainmentCard
             attainment={attainment}
@@ -155,6 +156,9 @@ export function SessionDetailScreen() {
           />
         )}
 
+        {allExerciseIds.length > 0 && (
+          <h2 className="workout-section-title">Logged sets</h2>
+        )}
         {allExerciseIds.length === 0 ? (
           <p className="text-neutral-500 text-center py-4">
             No sets logged in this session.
@@ -167,8 +171,11 @@ export function SessionDetailScreen() {
               (a, b) => a.setNumber - b.setNumber,
             )
             return (
-              <section key={exId} className="space-y-2">
-                <h2 className="font-semibold">{ex.name}</h2>
+              <section key={exId} className="workout-lift">
+                <div className="lift-heading">
+                  <ExerciseArt name={ex.name} muscle={ex.primaryMuscle} size={44} />
+                  <h3>{ex.name}</h3>
+                </div>
                 <SetLogger
                   sessionId={session.id}
                   exerciseId={ex.id}
@@ -184,11 +191,11 @@ export function SessionDetailScreen() {
           })
         )}
 
-        <div className="pt-4 border-t border-neutral-800">
+        <div className="pt-2 text-center">
           <button
             type="button"
             onClick={() => void handleDelete()}
-            className="text-sm text-red-400"
+            className="text-sm text-red-400 min-h-11"
           >
             Delete session
           </button>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Check, CheckCircle2, ChevronRight, Plus, StickyNote } from 'lucide-react'
+import { ExerciseArt } from '../components/TrainingArt'
 import { CountUp } from '../components/CountUp'
 import { ExerciseDetailOverlay } from '../components/ExerciseDetailOverlay'
 import { CoachLink, Header } from '../components/Header'
@@ -270,7 +271,6 @@ export function ActiveWorkoutScreen() {
           back="/"
         />
         <PreWorkoutCheckIn
-          sessionName={session.name}
           onSave={(score) => handlePreWorkoutCheckIn(score)}
           onSkip={() => handlePreWorkoutCheckIn(null)}
         />
@@ -317,63 +317,46 @@ export function ActiveWorkoutScreen() {
     const targetReached =
       snap.targetSets > 0 && workingCount >= snap.targetSets
     return (
-      <section key={ex.id} className="space-y-3">
+      <section key={ex.id} className="workout-lift">
         <button
           type="button"
           onClick={() => setDetailExerciseId(ex.id)}
-          className="w-full flex items-center gap-3 px-1 text-left -mx-1 py-1 rounded-lg hover:bg-[var(--color-surface-2)] transition-colors"
+          className="lift-heading"
           aria-label={`Open ${ex.name} details`}
         >
-          {snap.targetSets > 0 && (
-            <ProgressRing
-              value={workingCount}
-              max={snap.targetSets}
-              size={30}
-              stroke={3}
-            />
-          )}
+          <ExerciseArt name={ex.name} muscle={ex.primaryMuscle} size={44} />
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-bold leading-tight truncate">
-              {ex.name}
-            </h2>
-            {snap.targetSets > 0 ? (
-              <p className="text-xs text-[var(--color-fg-faint)] nums mt-0.5">
-                <span
-                  className={
-                    targetReached
-                      ? 'text-[var(--color-accent)] font-semibold'
-                      : ''
-                  }
-                >
-                  {workingCount}/{snap.targetSets}
-                </span>{' '}
-                sets{warmupCount > 0 && ` + ${warmupCount} warm-up`} ·{' '}
-                {snap.targetRepRange || '—'}
-              </p>
-            ) : (
-              <p className="text-xs text-[var(--color-fg-faint)] nums mt-0.5">
-                {workingCount} {workingCount === 1 ? 'set' : 'sets'}
-                {warmupCount > 0 && ` + ${warmupCount} warm-up`}
-              </p>
-            )}
+            <h2>{ex.name}</h2>
+            <div className="lift-targets nums">
+              <span className={targetReached ? 'target-reached' : undefined}>
+                {snap.targetSets > 0
+                  ? `${workingCount}/${snap.targetSets} sets`
+                  : `${workingCount} ${workingCount === 1 ? 'set' : 'sets'}`}
+              </span>
+              {warmupCount > 0 && <span>{warmupCount} warm-up</span>}
+              {snap.targetSets > 0 && snap.targetRepRange && (
+                <span>
+                  {snap.targetRepRange}
+                  {/^\d+(?:\s*[-–]\s*\d+)?$/.test(snap.targetRepRange) && ' reps'}
+                </span>
+              )}
+            </div>
           </div>
-          <ChevronRight
-            size={18}
-            className="text-[var(--color-fg-faint)] flex-shrink-0"
-          />
+          <span className="lift-progress">
+            {snap.targetSets > 0 && (
+              <ProgressRing
+                value={workingCount}
+                max={snap.targetSets}
+                size={31}
+                stroke={3}
+              />
+            )}
+            {!targetReached && <ChevronRight size={16} />}
+          </span>
         </button>
         {ex.notes && (
-          <div
-            className="flex gap-2 text-xs text-[var(--color-fg-dim)] rounded-lg px-3 py-2"
-            style={{
-              background: 'oklch(0.22 0.02 50 / 0.4)',
-              border: '1px solid oklch(0.32 0.04 50 / 0.5)',
-            }}
-          >
-            <StickyNote
-              size={14}
-              className="shrink-0 mt-0.5 text-[var(--color-accent)]"
-            />
+          <div className="lift-notes">
+            <StickyNote size={14} className="shrink-0 mt-0.5" />
             <span className="whitespace-pre-wrap">{ex.notes}</span>
           </div>
         )}
@@ -403,7 +386,7 @@ export function ActiveWorkoutScreen() {
         <button
           type="button"
           onClick={() => markDone(ex.id)}
-          className="btn-secondary w-full py-2.5 text-sm"
+          className="btn-secondary lift-done"
         >
           <Check size={16} strokeWidth={2.5} /> Done
         </button>
@@ -412,52 +395,39 @@ export function ActiveWorkoutScreen() {
   }
 
   return (
-    <>
+    <div className="active-workout">
       <Header
         title={session.name}
         subtitle={session.programName ?? 'Freestyle session'}
         back="/"
         right={
-          <div className="flex items-center gap-1">
-            <CoachLink sessionId={session.id} />
-            <button
-              type="button"
-              onClick={() => void handleEnd()}
-              className="btn-primary text-sm px-3 py-1.5"
-            >
-              <CheckCircle2 size={16} /> End
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void handleEnd()}
+            aria-label="End"
+            title="End workout"
+            className="header-button workout-end"
+          >
+            <Check size={25} strokeWidth={2.4} />
+          </button>
         }
       />
 
-      {/* Session stats strip */}
-      <div className="px-4 pt-3 pb-1 flex items-center gap-4 text-xs nums text-[var(--color-fg-faint)]">
-        <span>
-          <CountUp
-            value={ordered.length}
-            className="text-[var(--color-fg)] font-semibold"
-          />{' '}
-          exercises
-        </span>
-        <span>
-          <CountUp
-            value={totalSetsLogged}
-            className="text-[var(--color-fg)] font-semibold"
-          />{' '}
-          {totalWarmupSets > 0 ? 'work sets' : 'sets'}
-        </span>
-        <span>
-          <CountUp
-            value={totalVolume}
-            format={(n) => n.toLocaleString()}
-            className="text-[var(--color-fg)] font-semibold"
-          />{' '}
-          lb·reps
-        </span>
-      </div>
-
-      <div className="px-4 py-3 space-y-5 max-w-md mx-auto">
+      <div className="workout-stack">
+        <dl className="workout-stats nums">
+          <div>
+            <dt>Exercises</dt>
+            <dd><CountUp value={ordered.length} /></dd>
+          </div>
+          <div>
+            <dt>Volume</dt>
+            <dd><CountUp value={totalVolume} format={(n) => n.toLocaleString()} /> lb·reps</dd>
+          </div>
+          <div>
+            <dt>{totalWarmupSets > 0 ? 'Work sets' : 'Sets'}</dt>
+            <dd><CountUp value={totalSetsLogged} /></dd>
+          </div>
+        </dl>
         {ordered.length === 0 ? (
           <div className="card p-6 text-center">
             <p className="text-[var(--color-fg-dim)] text-sm">
@@ -497,14 +467,15 @@ export function ActiveWorkoutScreen() {
             )}
           </>
         )}
+      </div>
 
-        <button
-          type="button"
-          onClick={() => setPickerOpen(true)}
-          className="w-full flex items-center justify-center gap-2 py-4 rounded-xl border border-dashed border-[var(--color-border)] text-[var(--color-fg-dim)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] transition-colors"
-        >
-          <Plus size={18} /> Add exercise
+      <div className="workout-tools">
+        <button type="button" onClick={() => setPickerOpen(true)}>
+          <Plus size={19} /> Add exercise
         </button>
+        <CoachLink sessionId={session.id} className="workout-coach">
+          Coach
+        </CoachLink>
       </div>
 
       <ExercisePickerSheet
@@ -526,6 +497,6 @@ export function ActiveWorkoutScreen() {
           }}
         />
       )}
-    </>
+    </div>
   )
 }

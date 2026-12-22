@@ -1,16 +1,17 @@
-import { useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { format, isSameYear } from 'date-fns'
 import { Check, ChevronDown, Plus, X } from 'lucide-react'
 import {
-  CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import type { Exercise, LoggedSet } from '../db/types'
 import { buildLiftProgress, liftChartRows, type LiftProgress } from '../lib/liftProgress'
 import { loadSemantics, setKindOf } from '../lib/measurement'
 import { AccessibleDialog } from './AccessibleDialog'
+import { ExerciseArt } from './TrainingArt'
 
 const PREFERRED_LIFT = 'workout-tracker:stats:lift'
-const COLORS = ['var(--color-accent)', '#60a5fa', '#34d399', '#a78bfa', '#f472b6', '#fbbf24', '#22d3ee', '#fb923c']
+const COLORS = ['var(--color-accent)', '#ff756c', '#34d399', '#a78bfa', '#f472b6', '#fbbf24', '#22d3ee', '#fb923c']
 
 function preferredLift() {
   try {
@@ -71,12 +72,12 @@ export function LiftProgressCard({ sets, exercises }: {
   const comparing = selected.length > 1
   return (
     <section aria-labelledby="lift-title">
-      <div className="flex items-center justify-between gap-2 px-1 min-h-11 mb-1">
-        <h2 id="lift-title" className="text-[11px] font-bold uppercase tracking-widest text-fg-dim">
+      <div className="stats-heading flex items-center justify-between gap-2">
+        <h2 id="lift-title">
           Estimated 1RM
         </h2>
         {lifts.length > 1 && (
-          <button type="button" className="flex items-center gap-1 min-h-11 text-sm font-medium text-accent"
+          <button type="button" className="flex items-center gap-1 -my-3 min-h-11 text-sm font-medium text-accent"
             aria-haspopup="dialog" onClick={() => setPicker('compare')}>
             {!comparing && <Plus size={16} aria-hidden="true" />}
             {comparing ? 'Edit comparison' : 'Compare'}
@@ -90,18 +91,8 @@ export function LiftProgressCard({ sets, exercises }: {
             : 'Log a working set with a weight and reps to see your first estimate.'}
         </p>
       ) : (
-        <div className="rounded-2xl bg-surface border border-border px-3 pt-2">
-          {lifts.length > 1 ? (
-            <button type="button" onClick={() => setPicker('primary')} aria-haspopup="dialog"
-              aria-label={`Choose exercise: ${primary.exercise.name}`}
-              className="flex w-full min-h-11 gap-2 justify-between items-center text-left px-1">
-              <span className="text-xl font-semibold tracking-tight wrap-anywhere">{primary.exercise.name}</span>
-              <ChevronDown size={20} className="text-accent shrink-0" aria-hidden="true" />
-            </button>
-          ) : (
-            <h3 className="text-xl font-semibold tracking-tight p-1 pt-2 wrap-anywhere">{primary.exercise.name}</h3>
-          )}
-          <LatestEstimate lift={primary} />
+        <div className="card stats-trend">
+          <LatestEstimate lift={primary} onChoose={lifts.length > 1 ? () => setPicker('primary') : undefined} />
           <TrendChart selected={selected} />
         </div>
       )}
@@ -131,7 +122,8 @@ export function LiftProgressCard({ sets, exercises }: {
               <button type="button" key={exercise.id} aria-pressed={active}
                 className="w-full min-h-12 flex justify-between items-center gap-2 py-2 text-left"
                 onClick={() => chooseLift(exercise.id)}>
-                <span className="wrap-anywhere">{exercise.name}</span>
+                <ExerciseArt name={exercise.name} muscle={exercise.primaryMuscle} size={38} />
+                <span className="flex-1 wrap-anywhere">{exercise.name}</span>
                 {active && <Check size={19} aria-hidden="true" className="shrink-0 text-accent" />}
               </button>
             )
@@ -143,26 +135,41 @@ export function LiftProgressCard({ sets, exercises }: {
   )
 }
 
-function LatestEstimate({ lift }: { lift: LiftProgress }) {
+function LatestEstimate({ lift, onChoose }: { lift: LiftProgress; onChoose?: () => void }) {
   const { day, estimate, set } = lift.days[lift.days.length - 1]
   const previous = lift.days.at(-2)
   const delta = previous && estimate - previous.estimate
   return (
-    <div className="px-1 pb-3 nums" aria-live="polite" aria-atomic="true">
-      <div className="flex items-center gap-x-5 gap-y-1 flex-wrap mt-1">
-        <div className="text-fg-dim text-base">
-          <span className="text-[42px] leading-tight font-bold tracking-tight text-fg">{estimate}</span> {unit(lift)}
-        </div>
-        {previous && delta !== undefined && (
-          <div className="text-xs text-fg-dim">
-            <span className="block text-base font-semibold text-accent">
-              {delta === 0 ? 'No change' : `${delta > 0 ? '+' : ''}${delta} lb`}
-            </span>
-            since {dayLabel(previous.day)}
+    <div className="pb-3 nums" aria-live="polite" aria-atomic="true">
+      <div className="relative flex items-center gap-3">
+        <ExerciseArt name={lift.exercise.name} muscle={lift.exercise.primaryMuscle} size={43} />
+        <div className="flex-1 min-w-0">
+          <h3 className="text-[15px] font-medium tracking-tight text-fg-dim wrap-anywhere">
+            {lift.exercise.name}
+          </h3>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <div className="text-fg-faint">
+              <span className="text-2xl leading-tight font-bold tracking-tight text-fg">{estimate}</span> {unit(lift)}
+            </div>
+            {previous && delta !== undefined && (
+              <div className="text-xs text-fg-dim">
+                <span className="font-semibold text-accent">
+                  {delta === 0 ? 'No change' : `${delta > 0 ? '+' : ''}${delta} lb`}
+                </span>{' '}
+                since {dayLabel(previous.day)}
+              </div>
+            )}
           </div>
+        </div>
+        {onChoose && (
+          <button type="button" onClick={onChoose} aria-haspopup="dialog"
+            aria-label={`Choose exercise: ${lift.exercise.name}`}
+            className="shrink-0 text-accent after:absolute after:inset-0">
+            <ChevronDown size={20} aria-hidden="true" />
+          </button>
         )}
       </div>
-      <p className="text-sm text-fg-dim mt-1">
+      <p className="text-[13px] text-fg-dim mt-2">
         {dayLabel(day)} · Best set of {set.weightLbs} {unit(lift)} × {set.reps} {set.reps === 1 ? 'rep' : 'reps'}
       </p>
     </div>
@@ -170,27 +177,37 @@ function LatestEstimate({ lift }: { lift: LiftProgress }) {
 }
 
 function TrendChart({ selected }: { selected: LiftProgress[] }) {
+  const chartGradient = useId()
   const rows = useMemo(() => liftChartRows(selected), [selected])
   const excluded = selected.reduce((sum, lift) => sum + lift.excluded, 0)
   return (
     <>
       {rows.length > 1 ? (
-        <ResponsiveContainer width="100%" height={220}>
-          <LineChart data={rows} margin={{ top: 10, right: 12, bottom: 0, left: 0 }}>
-            <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 3" vertical={false} />
+        <ResponsiveContainer width="100%" height={selected.length > 1 ? 220 : 166}>
+          <AreaChart data={rows} margin={{ top: 9, right: 0, bottom: 0, left: 6 }}>
+            <defs>
+              <linearGradient id={chartGradient} x1="0" x2="0" y1="0" y2="1">
+                <stop stopColor="#2091ff" stopOpacity={0.45} />
+                <stop offset="1" stopColor="#1a82ff" stopOpacity={0.025} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 3" />
             <XAxis dataKey="day" type="number" domain={['dataMin', 'dataMax']}
-              tickFormatter={t => format(t, 'M/d')} stroke="var(--color-fg-dim)" fontSize={12}
+              tickFormatter={t => format(t, 'MMM d')} stroke="var(--color-fg-faint)" fontSize={11}
+              tickLine={false} axisLine={false}
               interval="preserveStartEnd" minTickGap={28} />
-            <YAxis stroke="var(--color-fg-dim)" fontSize={12} width={38} domain={['auto', 'auto']} />
-            <Tooltip contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 8, fontSize: 12 }}
+            <YAxis stroke="var(--color-fg-faint)" fontSize={11} width={38} domain={['auto', 'auto']}
+              orientation="right" tickLine={false} axisLine={false} />
+            <Tooltip contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 12, fontSize: 12 }}
               labelFormatter={t => format(t as number, 'MMM d, yyyy')} />
             {selected.map((lift, i) => (
-              <Line key={lift.exercise.id} dataKey={`lift${i}`} name={lift.exercise.name}
+              <Area key={lift.exercise.id} dataKey={`lift${i}`} name={lift.exercise.name}
+                fill={selected.length === 1 ? `url(#${chartGradient})` : 'none'} fillOpacity={1} baseValue="dataMin"
                 unit={` ${unit(lift)}`} type="monotone" stroke={COLORS[i % COLORS.length]}
-                strokeWidth={2} strokeDasharray={i % 2 ? '6 3' : undefined}
-                dot={{ r: 3 }} connectNulls isAnimationActive={false} />
+                strokeWidth={2.7} strokeDasharray={i % 2 ? '6 3' : undefined}
+                dot={{ r: 2.5, fill: COLORS[i % COLORS.length] }} connectNulls isAnimationActive={false} />
             ))}
-          </LineChart>
+          </AreaChart>
         </ResponsiveContainer>
       ) : selected.length === 1 && (
         <p className="text-sm text-fg-dim px-1 pb-3">

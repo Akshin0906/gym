@@ -21,12 +21,11 @@ const RECOVERY_OPTIONS: ReadonlyArray<{
 ]
 
 interface Props {
-  sessionName: string
   onSave: (score: PerceivedRecoveryScore) => Promise<void>
   onSkip: () => Promise<void>
 }
 
-export function PreWorkoutCheckIn({ sessionName, onSave, onSkip }: Props) {
+export function PreWorkoutCheckIn({ onSave, onSkip }: Props) {
   const [score, setScore] = useState<PerceivedRecoveryScore | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -46,58 +45,53 @@ export function PreWorkoutCheckIn({ sessionName, onSave, onSkip }: Props) {
 
   return (
     <div className="px-4 py-6 space-y-5 max-w-md mx-auto">
-      <header className="space-y-1">
-        <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--color-fg-faint)]">
-          Pre-workout check-in
-        </p>
-        <h2 className="text-2xl font-bold leading-tight">{sessionName}</h2>
-        <p className="text-sm text-[var(--color-fg-faint)]">
-          Answer after a short warm-up and before your first work set.
-        </p>
-      </header>
-
-      <fieldset className="card p-4 space-y-3">
-        <legend className="text-sm font-semibold px-1">
+      <fieldset className="min-w-0">
+        <legend className="text-2xl tracking-tight leading-tight font-bold">
           How recovered do you feel for today’s workout?
         </legend>
-        <div className="grid grid-cols-6 gap-1.5">
-          {RECOVERY_OPTIONS.map((option) => (
-            <label key={option.value} className="min-w-0 cursor-pointer">
-              <input
-                type="radio"
-                name="perceived-recovery"
-                value={option.value}
-                checked={score === option.value}
-                disabled={saving}
-                onChange={() => {
-                  setScore(option.value)
-                  setError(null)
-                }}
-                aria-label={`${option.value} of 10${
-                  option.label ? ` — ${option.label}` : ''
-                }`}
-                className="peer sr-only"
-              />
-              <span className="flex min-h-11 h-full items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-1 text-center text-sm nums text-[var(--color-fg-dim)] transition-colors peer-checked:border-[var(--color-accent)] peer-checked:bg-[var(--color-accent-soft)] peer-checked:text-[var(--color-fg)] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--color-accent)] peer-disabled:cursor-wait peer-disabled:opacity-60">
-                {option.value}
-              </span>
-            </label>
-          ))}
+        <p className="mt-2 mb-5 text-sm text-[var(--color-fg-dim)]">
+          Answer before your first set.
+        </p>
+        <div className="card p-4 space-y-3">
+          <div className="grid grid-cols-6 gap-1.5">
+            {RECOVERY_OPTIONS.map((option) => (
+              <label key={option.value} className="min-w-0 cursor-pointer">
+                <input
+                  type="radio"
+                  name="perceived-recovery"
+                  value={option.value}
+                  checked={score === option.value}
+                  disabled={saving}
+                  onChange={() => {
+                    setScore(option.value)
+                    setError(null)
+                  }}
+                  aria-label={`${option.value} of 10${
+                    option.label ? ` — ${option.label}` : ''
+                  }`}
+                  className="peer sr-only"
+                />
+                <span className="flex min-h-11 h-full items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-1 text-center text-sm nums text-[var(--color-fg-dim)] transition-colors peer-checked:border-[var(--color-accent)] peer-checked:bg-[var(--color-accent-soft)] peer-checked:text-[var(--color-fg)] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--color-accent)] peer-disabled:cursor-wait peer-disabled:opacity-60">
+                  {option.value}
+                </span>
+              </label>
+            ))}
+          </div>
+          <p
+            aria-live="polite"
+            className="min-h-10 text-center text-sm font-medium text-[var(--color-fg)]"
+          >
+            {selected
+              ? `${selected.value} / 10${
+                  selected.label ? ` · ${selected.label}` : ''
+                }`
+              : 'Choose 0–10'}
+          </p>
+          <p className="text-[11px] leading-relaxed text-center text-[var(--color-fg-faint)]">
+            0 Very poorly recovered · 5 Adequately recovered · 10 Very well
+            recovered
+          </p>
         </div>
-        <p
-          aria-live="polite"
-          className="min-h-10 text-center text-sm font-medium text-[var(--color-fg)]"
-        >
-          {selected
-            ? `${selected.value} / 10${
-                selected.label ? ` · ${selected.label}` : ''
-              }`
-            : 'Choose 0–10'}
-        </p>
-        <p className="text-[11px] leading-relaxed text-center text-[var(--color-fg-faint)]">
-          0 Very poorly recovered · 5 Adequately recovered · 10 Very well
-          recovered
-        </p>
       </fieldset>
 
       {error && <ErrorAlert message={error} />}

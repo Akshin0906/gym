@@ -7,16 +7,13 @@ describe('PreWorkoutCheckIn', () => {
   it('renders one deliberately unanswered recovery question', () => {
     const html = renderToStaticMarkup(
       createElement(PreWorkoutCheckIn, {
-        sessionName: 'Lower body',
         onSave: async () => undefined,
         onSkip: async () => undefined,
       }),
     )
 
-    expect(html).toContain('Pre-workout check-in')
-    expect(html).toContain(
-      'Answer after a short warm-up and before your first work set.',
-    )
+    expect(html).not.toContain('warm-up')
+    expect(html).toContain('Answer before your first set.')
     expect(html).toContain(
       'How recovered do you feel for today’s workout?',
     )
@@ -37,7 +34,6 @@ describe('PreWorkoutCheckIn', () => {
   it('asks no additional wellness questions', () => {
     const html = renderToStaticMarkup(
       createElement(PreWorkoutCheckIn, {
-        sessionName: 'Workout',
         onSave: async () => undefined,
         onSkip: async () => undefined,
       }),
