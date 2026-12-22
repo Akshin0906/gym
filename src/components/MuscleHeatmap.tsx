@@ -70,7 +70,7 @@ export function MuscleHeatmap({ muscles }: { muscles: MuscleActivity }) {
           </button>
         </div>
         {!focus.lifts.length && (
-          <p className="heatmap-note">No direct sets for this muscle this week.</p>
+          <p className="heatmap-note">No direct sets for this muscle in the selected week.</p>
         )}
         {focus.lifts.map(([name, count]) => (
           <div className="heatmap-lift" key={name}>

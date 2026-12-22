@@ -109,3 +109,60 @@ it('lets the map and muscle list select the same exercise breakdown', async () =
   await user.click(map.getByRole('button', { name: 'Show map' }))
   expect(map.getByText('3 direct sets')).toBeTruthy()
 })
+
+it('switches weeks across New Year and keeps later sets out of the heatmap, table and trend', async () => {
+  vi.setSystemTime(new Date('2027-01-04T12:00:00'))
+  const last = Date.parse('2027-01-02T23:59:59')
+  const current = Date.parse('2027-01-03T00:00:00')
+  await db.loggedSets.bulkPut([
+    { ...loggedSet('last', 'week-a', last), loadConvention: 'total', weightLbs: 70 },
+    { ...loggedSet('excluded', 'week-a', last), setKind: 'warmup', setNumber: 2 },
+    { ...loggedSet('new', 'week-b', current), loadConvention: 'total', weightLbs: 90 },
+    { ...loggedSet('new-2', 'week-c', current), loadConvention: 'total', weightLbs: 80 },
+  ])
+  const user = userEvent.setup()
+  render(<MemoryRouter><StatsScreen /></MemoryRouter>)
+  await screen.findByText('2 direct sets')
+  const trigger = screen.getByRole('button', { name: 'Choose week, Jan 3 – 9' })
+  await user.click(trigger)
+  const menu = within(screen.getByRole('group', { name: 'Choose week' }))
+  expect(menu.getAllByRole('button')[0].textContent).toContain('This week · 2 sessions')
+  const previous = menu.getByRole('button', { name: /Dec 27, 2026 – Jan 2, 2027/ })
+  expect(previous.textContent).toContain('Last week · 1 session')
+  await user.click(previous)
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.getByText('1 direct set')).toBeTruthy()
+  expect(screen.getByText(/Best set of 70 lb/)).toBeTruthy()
+  expect(screen.queryByText(/Best set of 90 lb/)).toBeNull()
+  const table = within(screen.getByRole('table', { name: /Weekly working-set counts/ }))
+  expect(table.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual([
+    'Muscle', '12/6', '12/13', '12/20', '12/27',
+  ])
+  await user.click(trigger)
+  await user.click(screen.getByRole('button', { name: 'This week' }))
+  expect(screen.getByText('2 direct sets')).toBeTruthy()
+  expect(screen.getByText(/Best set of 90 lb/)).toBeTruthy()
+})
+
+it('supports keyboard selection, empty weeks, dismissal and browsing beyond the first page', async () => {
+  const user = userEvent.setup()
+  render(<MemoryRouter><StatsScreen /></MemoryRouter>)
+  await screen.findByText('3 direct sets')
+  const trigger = screen.getByRole('button', { name: /Choose week, Nov 22/ })
+  await user.click(trigger)
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(trigger.getAttribute('aria-label')).toContain('Nov 15 – 21')
+  expect(document.activeElement).toBe(trigger)
+  expect(screen.getByText('0 direct sets')).toBeTruthy()
+  expect(screen.queryByText('My row')).toBeNull()
+  await user.click(trigger)
+  await user.keyboard('{Escape}')
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  await user.click(trigger)
+  await user.click(screen.getByRole('button', { name: 'Earlier weeks' }))
+  await user.click(screen.getByRole('button', { name: /Aug 30 – Sep 5/ }))
+  expect(trigger.getAttribute('aria-label')).toContain('Aug 30 – Sep 5')
+  await user.click(trigger)
+  await user.click(screen.getByRole('heading', { name: 'Stats' }))
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+})

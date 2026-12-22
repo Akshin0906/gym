@@ -36,8 +36,8 @@ enabled for public visitors.
 ## Product tour
 
 - **Today:** resume an active workout or start the next session in the active
-  program. The weekly card tracks a target of three workouts. One completed
-  workout with a working set keeps the streak going for the week.
+  program. The weekly goal is three workouts. Two completed workouts with
+  at least one working set each extend the streak.
 - **Workout:** compare prior performance, log/edit/delete sets, and swap exercises.
 - **Programs and library:** build reusable training templates, reorder sessions,
   edit targets, and manage custom exercises without losing history.

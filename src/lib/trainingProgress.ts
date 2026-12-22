@@ -4,6 +4,7 @@ import { setKindOf } from './measurement'
 import { MUSCLE_ORDER } from './muscles'
 
 export const WEEK_GOAL = 3
+export const STREAK_MIN_WORKOUTS = 2
 export const WEEK_OPTIONS = { weekStartsOn: 0 } as const
 export const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 export const HISTORY_WEEKS = 12
@@ -24,7 +25,7 @@ export function trainingProgress(sessions: Session[], sets: WorkingSet[], now: D
     entry.exercises.add(set.exerciseId)
     counts.set(id, entry)
   }
-  const weeks = new Set<number>()
+  const workoutsByWeek = new Map<number, number>()
   const days = eachDayOfInterval({ start, end: endOfWeek(now, WEEK_OPTIONS) }).map((date) => ({
     date,
     future: date > today,
@@ -36,7 +37,8 @@ export function trainingProgress(sessions: Session[], sets: WorkingSet[], now: D
     const count = counts.get(session.id)
     if (!count || session.completedAt === null || session.completedAt > now.getTime()) continue
     // Match History's local start date even for a workout crossing midnight.
-    weeks.add(startOfWeek(session.startedAt, WEEK_OPTIONS).getTime())
+    const weekStart = startOfWeek(session.startedAt, WEEK_OPTIONS).getTime()
+    workoutsByWeek.set(weekStart, (workoutsByWeek.get(weekStart) ?? 0) + 1)
     const day = byDate.get(startOfDay(session.startedAt).getTime())
     if (!day || day.future) continue
     day.workouts.push({
@@ -47,10 +49,11 @@ export function trainingProgress(sessions: Session[], sets: WorkingSet[], now: D
     })
     day.sets += count.sets
   }
-  // The current week is still open. A missed *finished* week ends a streak.
-  let cursor = weeks.has(week.getTime()) ? week : subWeeks(week, 1)
+  const qualifies = (start: Date) => (workoutsByWeek.get(start.getTime()) ?? 0) >= STREAK_MIN_WORKOUTS
+  // Keep the previous streak until this week qualifies or ends.
+  let cursor = qualifies(week) ? week : subWeeks(week, 1)
   let streak = 0
-  while (weeks.has(cursor.getTime())) {
+  while (qualifies(cursor)) {
     streak++
     cursor = subWeeks(cursor, 1)
   }

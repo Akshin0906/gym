@@ -31,21 +31,39 @@ describe('workout consistency', () => {
     expect(result.current[0].sets).toBe(4)
     expect(result.current[1].future).toBe(false)
     expect(result.current[2].future).toBe(true)
-    expect(result).toMatchObject({ weeklyCount: 2, workouts: 3, sets: 5, streak: 2 })
+    expect(result).toMatchObject({ weeklyCount: 2, workouts: 3, sets: 5, streak: 1 })
+  })
+
+  it('extends the streak on the second completed workout, regardless of the number of sets', () => {
+    const previous = subWeeks(sunday, 1)
+    const sessions = [session('a', previous), session('b', previous), session('c', sunday)]
+    const sets = [set('a'), set('b'), set('c'), set('c', 'row')]
+    expect(trainingProgress(sessions, sets, now)).toMatchObject({ weeklyCount: 1, streak: 1 })
+    expect(trainingProgress([sessions[2]], sets, now).streak).toBe(0)
+
+    sessions.push(session('d', now))
+    sets.push(set('d'))
+    expect(trainingProgress(sessions, sets, now)).toMatchObject({ weeklyCount: 2, streak: 2 })
+    sessions.push(session('e', now))
+    sets.push(set('e'))
+    expect(trainingProgress(sessions, sets, now)).toMatchObject({ weeklyCount: 3, streak: 2 })
   })
 
   it('keeps a streak while the new week is open, even beyond the visible calendar', () => {
-    const sessions = Array.from({ length: 13 }, (_, i) => session(String(i), subWeeks(sunday, i + 1)))
+    const sessions = Array.from({ length: 13 }, (_, i) => {
+      const week = subWeeks(sunday, i + 1)
+      return [session(`${i}-a`, week), session(`${i}-b`, week)]
+    }).flat()
     const sets = sessions.map((s) => set(s.id))
     expect(trainingProgress(sessions, sets, now)).toMatchObject({
-      workouts: 11,
+      workouts: 22,
       weeklyCount: 0,
       streak: 13,
     })
     expect(trainingProgress(sessions.slice(1), sets, now).streak).toBe(0)
     expect(
       trainingProgress(
-        sessions.filter((s) => s.id !== '2'),
+        sessions.filter((s) => s.id !== '2-b'),
         sets,
         now,
       ).streak,

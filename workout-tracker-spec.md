@@ -59,9 +59,9 @@ A single-user Progressive Web App for logging hypertrophy training. Built to be 
 - Per-exercise history: every set ever logged, sortable by date
 - Per-exercise estimated 1RM trend chart (using Epley formula: `weight × (1 + reps/30)`, ignore RPE for est. 1RM)
 - Weeks on Today, History, and Stats run from Sunday through Saturday.
-- Today shows a three-workout target and a streak of weeks with a completed working set.
+- Today shows a three-workout target. Two completed workouts with a working set each extend the streak. A week below that minimum breaks the streak only after Saturday ends.
 - History shows 12 weeks of training days or working sets with links to each day's sessions.
-- Stats shows direct sets on a muscle heatmap and splits direct and secondary sets in the weekly table.
+- The date under Stats selects a Sunday–Saturday week. Session and working-set totals and the heatmap cover that week. The four-week muscle table and estimated 1RM trend end with the selection.
 
 ### Data management
 - Export all data as JSON (single button → downloads file)

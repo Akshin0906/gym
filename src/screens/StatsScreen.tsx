@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { CalendarDays, Layers3, type LucideIcon } from 'lucide-react'
 import { LiftProgressCard } from '../components/LiftProgressCard'
 import { Header, SettingsLink } from '../components/Header'
-import { CountUp } from '../components/CountUp'
+import { StatsWeekPicker } from '../components/StatsWeekPicker'
 import { LoadFailure } from '../components/Feedback'
 import { StatsCardSkeleton } from '../components/Skeleton'
 import { listAllExercises } from '../db/repositories/exercises'
@@ -17,7 +17,7 @@ import { muscleActivity, WEEK_OPTIONS } from '../lib/trainingProgress'
 import { MuscleHeatmap } from '../components/MuscleHeatmap'
 import { MUSCLE_COLORS, MUSCLE_LABEL, MUSCLE_ORDER } from '../lib/muscles'
 import { useLocalDay } from '../lib/useLocalDay'
-import { format, startOfWeek, subWeeks } from 'date-fns'
+import { endOfDay, endOfWeek, format, startOfWeek, subWeeks } from 'date-fns'
 import '../stats-coach.css'
 
 const RECENT_WEEKS = 4
@@ -45,9 +45,24 @@ export function StatsScreen() {
     })()
   }, [reloadToken])
 
+  const today = useLocalDay()
+  const current = startOfWeek(today, WEEK_OPTIONS).getTime()
+  const [selectedWeek, setSelectedWeek] = useState<number | null>(null)
+  const week = selectedWeek ?? current
+  const through = week === current ? endOfDay(today).getTime() : endOfWeek(week, WEEK_OPTIONS).getTime()
+  const recorded = useMemo(() => {
+    const cutoff = endOfDay(today).getTime()
+    return allSets.filter(set => set.loggedAt <= cutoff)
+  }, [allSets, today])
+  // Keep earlier points in the trend, but never show later workouts when looking back.
+  const visibleSets = useMemo(
+    () => week === current ? recorded : recorded.filter(set => set.loggedAt <= through),
+    [recorded, week, current, through],
+  )
+
   const setCountWeeks = useMemo(
-    () => buildWeeklySetCountsSplit(allSets, exMap, WEEK_OPTIONS),
-    [allSets, exMap],
+    () => buildWeeklySetCountsSplit(visibleSets, exMap, WEEK_OPTIONS),
+    [visibleSets, exMap],
   )
 
   const setCountMuscles = useMemo(() => {
@@ -59,8 +74,6 @@ export function StatsScreen() {
     return MUSCLE_ORDER.filter((m) => present.has(m))
   }, [setCountWeeks])
 
-  const today = useLocalDay()
-  const week = startOfWeek(today, WEEK_OPTIONS).getTime()
   const recentSetCountWeeks = useMemo(() => {
     const byStart = new Map(setCountWeeks.map(row => [row.weekStart, row]))
     return Array.from({ length: RECENT_WEEKS }, (_, i): WeeklySetCountRow => {
@@ -71,10 +84,23 @@ export function StatsScreen() {
     })
   }, [setCountWeeks, week])
 
-  const summary = useMemo(() => muscleActivity(allSets, exMap, new Date(today)), [allSets, exMap, today])
-  const range = week === today ? format(today, 'MMMM d') : format(week, 'MMM d') + ' – ' + format(today, 'MMM d')
+  const summary = useMemo(
+    () => muscleActivity(visibleSets, exMap, new Date(through)),
+    [visibleSets, exMap, through],
+  )
   const header = (
-    <Header title="Stats" subtitle={range} right={<SettingsLink />} />
+    <Header
+      title="Stats"
+      subtitle={
+        <StatsWeekPicker
+          today={today}
+          week={week}
+          sets={recorded}
+          onSelect={start => setSelectedWeek(start === current ? null : start)}
+        />
+      }
+      right={<SettingsLink />}
+    />
   )
 
   if (loadError) {
@@ -109,7 +135,9 @@ export function StatsScreen() {
       {header}
       <div className="stats-page px-4 pb-5 mx-auto max-w-md">
         <section>
-          <h2 className="sr-only">This week</h2>
+          <h2 className="sr-only" aria-live="polite">
+            {week === current ? 'This week' : `Week of ${format(week, 'MMMM d, yyyy')}`}
+          </h2>
           <div className="stats-summary">
             <SummaryCard
               icon={CalendarDays}
@@ -125,7 +153,7 @@ export function StatsScreen() {
         </section>
 
         <MuscleHeatmap muscles={summary.muscles} />
-        <LiftProgressCard sets={allSets} exercises={exMap} />
+        <LiftProgressCard sets={visibleSets} exercises={exMap} />
 
         <section className="space-y-2">
           <h2 className="stats-heading">
@@ -238,7 +266,7 @@ function SummaryCard({
         {label}
       </div>
       <strong className="nums">
-        <CountUp value={value} />
+        {value}
       </strong>
     </div>
   )

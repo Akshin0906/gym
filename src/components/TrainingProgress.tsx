@@ -4,7 +4,7 @@ import { differenceInMinutes, format, isToday } from 'date-fns'
 import { Link } from 'react-router'
 import { Check, ChevronDown, ChevronRight, Flame } from 'lucide-react'
 import { db } from '../db/schema'
-import { trainingProgress, WEEKDAYS, WEEK_GOAL } from '../lib/trainingProgress'
+import { STREAK_MIN_WORKOUTS, trainingProgress, WEEKDAYS, WEEK_GOAL } from '../lib/trainingProgress'
 import { Muscle, sessionMuscle } from './TrainingArt'
 import '../progress.css'
 
@@ -40,7 +40,7 @@ export function WeeklyStreak() {
         </span>
         <div>
           <h2>{streak ? `${streak}-week streak` : 'Start a streak'}</h2>
-          <p>At least one workout every week</p>
+          <p>At least {STREAK_MIN_WORKOUTS} workouts per week</p>
         </div>
         <ChevronRight size={17} />
       </div>

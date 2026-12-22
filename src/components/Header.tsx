@@ -4,7 +4,7 @@ import { ChevronLeft, MessageCircle, Settings } from 'lucide-react'
 
 interface HeaderProps {
   title: string
-  subtitle?: string
+  subtitle?: ReactNode
   back?: string | boolean
   right?: ReactNode
 }
@@ -29,7 +29,7 @@ export function Header({ title, subtitle, back, right }: HeaderProps) {
         )}
         <div className="header-title">
           <h1>{title}</h1>
-          {subtitle && <p>{subtitle}</p>}
+          {typeof subtitle === 'string' ? <p>{subtitle}</p> : subtitle}
         </div>
         {right && <div className="header-actions">{right}</div>}
       </div>
