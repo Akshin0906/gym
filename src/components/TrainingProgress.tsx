@@ -4,7 +4,7 @@ import { differenceInMinutes, format, isToday } from 'date-fns'
 import { Link } from 'react-router'
 import { Check, ChevronDown, ChevronRight, Flame } from 'lucide-react'
 import { db } from '../db/schema'
-import { STREAK_MIN_WORKOUTS, trainingProgress, WEEKDAYS, WEEK_GOAL } from '../lib/trainingProgress'
+import { STREAK_MIN_WORKOUTS, trainingProgress, WEEK_GOAL } from '../lib/trainingProgress'
 import { Muscle, sessionMuscle } from './TrainingArt'
 import '../progress.css'
 
@@ -45,12 +45,12 @@ export function WeeklyStreak() {
         <ChevronRight size={17} />
       </div>
       <div className="streak-week">
-        {current.map(({ date, workouts }, i) => (
+        {current.map(({ date, workouts }) => (
           <div
             key={date.getTime()}
             aria-label={`${format(date, 'EEEE, MMMM d')}, ${workouts.length} workouts`}
           >
-            <small>{WEEKDAYS[i]}</small>
+            <small>{format(date, 'EEEEE')}</small>
             <span
               className={workouts.length ? 'trained' : ''}
               aria-current={isToday(date) ? 'date' : undefined}
@@ -91,7 +91,7 @@ export function ConsistencyCalendar() {
   const [bySets, setBySets] = useState(true)
   if (failed) return <p role="alert">Could not load your workout history.</p>
   if (!progress) return <p role="status">Loading workouts…</p>
-  const { days, streak, workouts, sets } = progress
+  const { days, current, streak, workouts, sets } = progress
   const today = days.find((d) => isToday(d.date)) ?? days[days.length - 1]
   const day =
     days.find((d) => d.date.getTime() === selected) ??
@@ -129,9 +129,9 @@ export function ConsistencyCalendar() {
                 </small>
               ),
           )}
-          {WEEKDAYS.map((name, i) => (
+          {current.map(({ date }, i) => (
             <small key={i} style={{ gridColumn: 1, gridRow: i + 2 }}>
-              {i % 2 ? '' : name}
+              {i % 2 ? '' : format(date, 'EEEEE')}
             </small>
           ))}
           {days.map((d, i) => {

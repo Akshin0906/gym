@@ -9,7 +9,7 @@ import { HistoryScreen } from './HistoryScreen'
 
 afterEach(() => vi.useRealTimers())
 
-it('opens the streak link, switches metrics, and starts both calendars on Sunday', async () => {
+it('starts streak weeks on Monday and keeps the monthly calendar on Sunday', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-21T12:00:00'))
   const time = Date.parse('2026-12-20T08:00:00')
@@ -42,7 +42,8 @@ it('opens the streak link, switches metrics, and starts both calendars on Sunday
   const grid = within(await screen.findByRole('region', { name: 'Last 12 weeks' }))
   const days = grid.getAllByRole('button')
   expect(days).toHaveLength(84)
-  expect(days[0].getAttribute('aria-label')).toMatch(/^Sunday, October 4/)
+  expect(days[0].getAttribute('aria-label')).toMatch(/^Monday, October 5/)
+  expect(days.at(-1)?.getAttribute('aria-label')).toMatch(/^Sunday, December 27/)
   const sunday = grid.getByRole('button', { name: /^Sunday, December 20/ })
   expect(sunday.getAttribute('aria-pressed')).toBe('true')
   expect(sunday.getAttribute('data-level')).toBe('1')

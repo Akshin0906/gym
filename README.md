@@ -68,7 +68,7 @@ flowchart LR
 ### Coach context
 
 On each message the app derives a rolling 12-week summary from the log. It uses
-the Sunday calendar and qualifying workouts from Today, with weekly set totals
+the Monday–Sunday streak calendar and qualifying workouts from Today, with weekly set totals
 and sample counts for recovery and session effort. Edits to the log appear
 on the next request. The app also includes the active workout, original targets
 and measurements for recent sessions, and older history grouped by exercise.

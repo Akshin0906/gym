@@ -65,7 +65,7 @@ export interface CoachLiveContext {
   generatedAt: number
   athleteProfile: (AthleteProfile & { weeklyWorkoutGoal: number; additionalDetails?: string }) | null
   trainingWeek: {
-    startsOn: 'Sunday'
+    startsOn: 'Monday'
     timeZone: string
     completedWorkouts: number
     streakMinimum: number
@@ -481,7 +481,7 @@ export async function buildLiveCoachContext(
       weeklyWorkoutGoal: WEEK_GOAL,
     },
     trainingWeek: {
-      startsOn: 'Sunday',
+      startsOn: 'Monday',
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       completedWorkouts: progress.weeklyCount,
       streakMinimum: STREAK_MIN_WORKOUTS,

@@ -104,9 +104,29 @@ beforeEach(async () => {
   localStorage.clear()
 })
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 describe('Today screen (browser)', () => {
+  it('moves the streak card to a fresh Monday–Sunday week on resume', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-20T18:00:00'))
+    renderToday()
+    const sunday = await screen.findByLabelText('Sunday, December 20, 0 workouts')
+    expect(sunday.querySelector('[aria-current="date"]')).toBeTruthy()
+
+    vi.setSystemTime(new Date('2026-12-21T08:00:00'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    const monday = await screen.findByLabelText('Monday, December 21, 0 workouts')
+    expect(monday.querySelector('[aria-current="date"]')).toBeTruthy()
+    expect(screen.queryByLabelText('Sunday, December 20, 0 workouts')).toBeNull()
+    expect(screen.getByLabelText('Sunday, December 27, 0 workouts')).toBeTruthy()
+    const labels = document.querySelectorAll('.streak-week small')
+    expect(Array.from(labels, day => day.textContent)).toEqual(['M', 'T', 'W', 'T', 'F', 'S', 'S'])
+  })
+
   it('previews the ordered targets and starts the template with its check-in still pending', async () => {
     const { programId, templateId } = await createPlan()
     renderToday()

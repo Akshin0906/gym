@@ -23,7 +23,7 @@ an OpenAI API key.
   bytes overall for those visits. Under pressure the phone drops whole visits
   and reports how many were omitted. The latest program never fills missing
   historical measurements. Profile fields are optional and synced with the
-  phone snapshot. A rolling summary compares the last 12 Sunday-start weeks
+  phone snapshot. A rolling summary compares the last 12 Monday-start weeks
   using the same calendar as Today. A memory pause omits the profile and notes
   from new requests. It leaves the current conversation and log intact.
 - The composer shows the model name. Each Coach reply retains its original

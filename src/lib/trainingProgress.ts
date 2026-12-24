@@ -1,10 +1,11 @@
-import { eachDayOfInterval, endOfDay, endOfWeek, startOfDay, startOfWeek, subWeeks } from 'date-fns'
+import { eachDayOfInterval, endOfDay, endOfISOWeek, startOfDay, startOfISOWeek, startOfWeek, subWeeks } from 'date-fns'
 import type { Exercise, LoggedSet, MuscleGroup, WorkoutSession } from '../db/types'
 import { setKindOf } from './measurement'
 import { MUSCLE_ORDER } from './muscles'
 
 export const WEEK_GOAL = 3
 export const STREAK_MIN_WORKOUTS = 2
+// The History month and Stats picker keep Sunday-first weeks.
 export const WEEK_OPTIONS = { weekStartsOn: 0 } as const
 export const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 export const HISTORY_WEEKS = 12
@@ -13,7 +14,7 @@ type Session = Pick<WorkoutSession, 'id' | 'name' | 'startedAt' | 'completedAt'>
 type WorkingSet = Pick<LoggedSet, 'workoutSessionId' | 'exerciseId' | 'setKind'>
 
 export function trainingProgress(sessions: Session[], sets: WorkingSet[], now: Date) {
-  const week = startOfWeek(now, WEEK_OPTIONS)
+  const week = startOfISOWeek(now)
   const start = subWeeks(week, HISTORY_WEEKS - 1)
   const today = startOfDay(now)
   const counts = new Map<string, { sets: number; exercises: Set<string> }>()
@@ -26,7 +27,7 @@ export function trainingProgress(sessions: Session[], sets: WorkingSet[], now: D
     counts.set(id, entry)
   }
   const workoutsByWeek = new Map<number, number>()
-  const days = eachDayOfInterval({ start, end: endOfWeek(now, WEEK_OPTIONS) }).map((date) => ({
+  const days = eachDayOfInterval({ start, end: endOfISOWeek(now) }).map((date) => ({
     date,
     future: date > today,
     workouts: [] as (Session & { sets: number; exercises: number; completedAt: number })[],
@@ -37,7 +38,7 @@ export function trainingProgress(sessions: Session[], sets: WorkingSet[], now: D
     const count = counts.get(session.id)
     if (!count || session.completedAt === null || session.completedAt > now.getTime()) continue
     // Match History's local start date even for a workout crossing midnight.
-    const weekStart = startOfWeek(session.startedAt, WEEK_OPTIONS).getTime()
+    const weekStart = startOfISOWeek(session.startedAt).getTime()
     workoutsByWeek.set(weekStart, (workoutsByWeek.get(weekStart) ?? 0) + 1)
     const day = byDate.get(startOfDay(session.startedAt).getTime())
     if (!day || day.future) continue

@@ -75,20 +75,20 @@ it('saves the profile with synced settings, preserves it on cloud merge and hide
   await mergeCodexCloudMemory({ state: { ...settings, windowStartedAt: settings.windowStartedAt + 1 }, summaries: [] })
   const { context } = await buildLiveCoachContext()
   expect(context.athleteProfile).toEqual({ ...settings.athleteProfile, weeklyWorkoutGoal: 3 })
-  expect(context.trainingWeek).toMatchObject({ startsOn: 'Sunday', streakMinimum: 2 })
+  expect(context.trainingWeek).toMatchObject({ startsOn: 'Monday', streakMinimum: 2 })
   await pauseAiMemory()
   expect((await buildLiveCoachContext()).context.athleteProfile).toBeNull()
   settings.athleteProfile = { goals: 'a'.repeat(401) }
   expect(() => validatePayload(payload)).toThrow()
 })
 
-it('recalculates Sunday-based trends after edits, preserving zero ratings and skipped check-ins', () => {
-  const now = new Date(2026, 2, 11)
+it('recalculates Monday-based trends after edits, preserving zero ratings and skipped check-ins', () => {
+  const now = new Date(2026, 2, 11, 12)
   const workout = (id: string, day: number): WorkoutSession => ({
     ...session, id, startedAt: new Date(2026, 2, day, 7).getTime(), completedAt: new Date(2026, 2, day, 8).getTime(),
   })
   const sessions: WorkoutSession[] = [
-    workout('sat', 7), workout('sun', 8), workout('mon', 9), workout('tue', 10),
+    workout('sun', 8), workout('mon', 9), workout('tue', 10), workout('wed', 11),
     { ...workout('live', 10), completedAt: null }, workout('future', 12), workout('warmup', 10),
   ]
   sessions[1].preWorkoutCheckIn = { version: 1, perceivedRecovery: 0, recordedAt: 1 }
@@ -105,7 +105,7 @@ it('recalculates Sunday-based trends after edits, preserving zero ratings and sk
   expect(weeks).toHaveLength(12)
   expect(weeks.at(-2)).toMatchObject({ workouts: 1, recovery: { samples: 0, mean: null } })
   expect(weeks.at(-1)).toEqual({
-    weekStarting: '2026-03-08', workouts: 3, nonWarmupSets: 3,
+    weekStarting: '2026-03-09', workouts: 3, nonWarmupSets: 3,
     recovery: { samples: 2, mean: 3.5 }, sessionRpe: { samples: 3, mean: 8 },
   })
   sets[2].setKind = 'warmup'

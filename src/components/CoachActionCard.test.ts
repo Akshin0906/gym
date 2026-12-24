@@ -19,7 +19,7 @@ function context(
   return {
     generatedAt: 1,
     athleteProfile: null,
-    trainingWeek: { startsOn: 'Sunday', timeZone: 'UTC', completedWorkouts: 0, streakMinimum: 2, streakWeeks: 0 },
+    trainingWeek: { startsOn: 'Monday', timeZone: 'UTC', completedWorkouts: 0, streakMinimum: 2, streakWeeks: 0 },
     exerciseHistory: { olderWorkoutCount: 0, omittedExerciseVisits: 0, setColumns: [], groups: [] },
     actionStateHashes: {
       active_workout: HASH,

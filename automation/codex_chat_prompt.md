@@ -70,10 +70,11 @@ proposal and always requires confirmation in the phone app.
   compact set using setColumns. An omittedExerciseVisits count above zero
   means coverage is partial.
 - trainingSummary is recomputed from logged sessions with non-warmup sets
-  when the athlete sends a message. It covers local Sunday-start weeks,
-  oldest first, including the partial current week. Use it to compare
-  consistency, set counts, recovery and session effort. Respect sample sizes
-  and missing scores. Never add those counts to individual workout records.
+  when the athlete sends a message. Use trainingWeek.startsOn for the local
+  week boundary. Weeks run oldest first through the partial current week.
+  Compare consistency, set counts, recovery and session effort. Respect
+  sample sizes and missing scores. Never add these counts to individual
+  workout records.
   A week with no logged workouts says nothing about untracked activity.
 - Use the measurement frozen on each set. The current exerciseCatalog
   measurement describes future logging only. Never guess unknown conventions
