@@ -40,6 +40,9 @@ it('starts streak weeks on Monday and keeps the monthly calendar on Sunday', asy
     </MemoryRouter>,
   )
   const grid = within(await screen.findByRole('region', { name: 'Last 12 weeks' }))
+  const average = grid.getByRole('group', { name: 'Average workouts per week' })
+  expect(within(average).getByText('Avg')).toBeTruthy()
+  expect(average.querySelector('b')?.textContent).toBe('0.1/wk')
   const days = grid.getAllByRole('button')
   expect(days).toHaveLength(84)
   expect(days[0].getAttribute('aria-label')).toMatch(/^Monday, October 5/)
@@ -52,6 +55,7 @@ it('starts streak weeks on Monday and keeps the monthly calendar on Sunday', asy
   )
   await user.selectOptions(grid.getByRole('combobox'), 'Days')
   expect(sunday.getAttribute('data-level')).toBe('4')
+  expect(average.querySelector('b')?.textContent).toBe('0.1/wk')
   await user.click(grid.getByRole('button', { name: /^Monday, December 21/ }))
   expect(screen.getByText('No completed workouts.')).toBeTruthy()
   await user.click(screen.getByRole('button', { name: 'Calendar' }))

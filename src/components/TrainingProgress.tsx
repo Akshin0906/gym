@@ -4,7 +4,7 @@ import { differenceInMinutes, format, isToday } from 'date-fns'
 import { Link } from 'react-router'
 import { Check, ChevronDown, ChevronRight, Flame } from 'lucide-react'
 import { db } from '../db/schema'
-import { STREAK_MIN_WORKOUTS, trainingProgress, WEEK_GOAL } from '../lib/trainingProgress'
+import { HISTORY_WEEKS, STREAK_MIN_WORKOUTS, trainingProgress, WEEK_GOAL } from '../lib/trainingProgress'
 import { Muscle, sessionMuscle } from './TrainingArt'
 import '../progress.css'
 
@@ -102,7 +102,7 @@ export function ConsistencyCalendar() {
       <section className="card consistency" aria-labelledby="consistency-title">
         <div className="progress-title">
           <div>
-            <h2 id="consistency-title">Last 12 weeks</h2>
+            <h2 id="consistency-title">Last {HISTORY_WEEKS} weeks</h2>
             <p>
               {format(days[0].date, 'MMM d')} – {format(today.date, 'MMM d')}
             </p>
@@ -172,6 +172,12 @@ export function ConsistencyCalendar() {
               {streak} <small>wk</small>
             </b>
             Streak
+          </div>
+          <div role="group" aria-label="Average workouts per week">
+            <b>
+              {(workouts / HISTORY_WEEKS).toFixed(1)}<small aria-hidden="true">/wk</small>
+            </b>
+            Avg
           </div>
         </div>
       </section>
