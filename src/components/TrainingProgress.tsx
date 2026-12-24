@@ -91,7 +91,7 @@ export function ConsistencyCalendar() {
   const [bySets, setBySets] = useState(true)
   if (failed) return <p role="alert">Could not load your workout history.</p>
   if (!progress) return <p role="status">Loading workouts…</p>
-  const { days, current, streak, workouts, sets } = progress
+  const { days, current, streak, workouts } = progress
   const today = days.find((d) => isToday(d.date)) ?? days[days.length - 1]
   const day =
     days.find((d) => d.date.getTime() === selected) ??
@@ -160,12 +160,9 @@ export function ConsistencyCalendar() {
           ))}
           {bySets ? 'More' : 'Trained'}
         </div>
-        <div className="consistency-totals">
+        <div className="consistency-totals" role="group" aria-label="Consistency summary">
           <div>
             <b>{workouts}</b>Workouts
-          </div>
-          <div>
-            <b>{sets}</b>Sets
           </div>
           <div>
             <b>

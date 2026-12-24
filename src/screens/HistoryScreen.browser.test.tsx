@@ -40,7 +40,12 @@ it('starts streak weeks on Monday and keeps the monthly calendar on Sunday', asy
     </MemoryRouter>,
   )
   const grid = within(await screen.findByRole('region', { name: 'Last 12 weeks' }))
-  const average = grid.getByRole('group', { name: 'Average workouts per week' })
+  const summary = within(grid.getByRole('group', { name: 'Consistency summary' }))
+  expect(summary.getByText('Workouts')).toBeTruthy()
+  expect(summary.getByText('Streak')).toBeTruthy()
+  expect(summary.queryByText('Sets')).toBeNull()
+  expect(grid.getByRole('option', { name: 'Sets' })).toBeTruthy()
+  const average = summary.getByRole('group', { name: 'Average workouts per week' })
   expect(within(average).getByText('Avg')).toBeTruthy()
   expect(average.querySelector('b')?.textContent).toBe('0.1/wk')
   const days = grid.getAllByRole('button')

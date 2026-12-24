@@ -112,7 +112,6 @@ i.progress-tone[data-level="0"] { background: #555560; }
   .heatmap-key span, .heatmap-list button { gap: 3px; font-size: 12px; }
   .heatmap-selection { font-size: 14px; gap: 4px; }
   .consistency-grid { gap: 4px; }
-  .consistency-totals b { font-size: 21px; }
   .streak-goal { font-size: 12px; gap: 3px; }
   .streak-goal i { width: 13px; }
 }
